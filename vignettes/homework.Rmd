@@ -1,0 +1,40 @@
+---
+title: "Homework Solutions"
+output:
+  rmarkdown::html_vignette:
+    mathjax: default
+vignette: >
+  %\VignetteIndexEntry{Homework Solutions}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  fig.align = "center",
+  out.width = "100%",
+  fig.width = 7,
+  fig.height = 5,
+  dpi = 150,
+  message = FALSE,
+  warning = FALSE
+)
+```
+
+```{r, results='asis', echo=FALSE}
+# 依次展示11次作业
+parts <- sort(list.files("homework_parts", pattern = "\\.Rmd$", full.names = TRUE))
+
+for (f in parts) {
+  message(">>> knitting child: ", basename(f))   
+  txt <- tryCatch(
+    knitr::knit_child(f, quiet = FALSE),
+    error = function(e) {
+      message("!!! FAILED in: ", basename(f))
+      stop(e)
+    }
+  )
+  cat(txt, sep = "\n")
+}
+```

@@ -1,0 +1,280 @@
+
+```{r , include=FALSE}
+library(bootstrap)
+library(DAAG)
+library(scales)
+knitr::opts_chunk$set(echo = TRUE)
+# 设置R的图形输出字体为系统默认的中文字体
+
+```
+
+## Homework 5
+
+### 8.8
+
+Refer to Exercise 8.7. Obtain the jackknife estimates of bias and
+standard error of $\hat \theta$
+
+用 delete-1 jackknife 估计偏差与标准误：
+
+记 $\theta_i$ 为删去第 $i$
+个观测后的估计；$\bar \theta_{(\cdot)} = \frac{1}{n}\sum _i \theta_{(\cdot)}$
+
+Jackknife
+偏差估计：$\widehat{ \text{bias}}_{JK} = (n-1)(\bar \theta_{(\cdot)}-\hat \theta)$
+Jackknife
+标准误：$\widehat{\text{SE}}_{JK} = \sqrt{\frac{n-1}{n} \sum _i (\bar \theta_{(\cdot)}-\theta_{(\cdot)})^2}$
+
+```{r}
+data(scor)
+
+# 点估计（与 8.7 一致）
+theta_hat <- {
+  ev <- eigen(cov(scor), symmetric = TRUE, only.values = TRUE)$values
+  ev[1] / sum(ev)
+}
+
+# delete-1 jackknife
+n <- nrow(scor)
+theta_loo <- sapply(1:n, function(i){
+  d <- scor[-i, , drop = FALSE]
+  ev <- eigen(cov(d), symmetric = TRUE, only.values = TRUE)$values
+  ev[1] / sum(ev)
+})
+theta_bar <- mean(theta_loo)
+
+bias_jack <- (n - 1) * (theta_bar - theta_hat)
+se_jack   <- sqrt( (n - 1) / n * sum( (theta_loo - theta_bar)^2 ) )
+
+list(theta_hat = theta_hat,
+     bias_jack = bias_jack,
+     se_jack   = se_jack)
+
+```
+
+-   Jackknife 不需要分布假设；与 8.7 的 bootstrap 结果对照，偏差与 SE
+    应数量级一致。
+
+### 8.11
+
+In Example 8.17, leave-one-out (n-fold) cross validation was used to
+select the best fitting model. Repeat the analysis replacing the Log-
+Log model with a cubic polynomial model. Which of the four models is
+selected by the cross validation procedure? Which model is selected
+according to maximum adjusted $R^2$?
+
+**数据与四个候选模型**（与 8.17 一致）
+
+记 $y$= `magnetic`，$x$= `chemical`
+
+模型：
+
+1.  线性：$y \sim x$
+
+2.  二次：$y \sim x + x^2$
+
+3.  对数响应：$x\log y \sim x$（反变换 $\hat y=\exp(\widehat{\log y})$）
+
+4.  双对数：$x\log y \sim \log x$（预测时
+    $\hat y=\exp(\widehat{\log y})$）
+
+```{r}
+data("ironslag", package = "DAAG")
+dat <- ironslag
+n <- nrow(dat)
+
+# 四个模型的“拟合 + 预测y”的包装器（与 Example 8.17 完全一致的变换）
+predict_m1 <- function(train, test){
+  fit <- lm(magnetic ~ chemical, data = train)
+  as.numeric(predict(fit, newdata = test))
+}
+predict_m2 <- function(train, test){
+  fit <- lm(magnetic ~ chemical + I(chemical^2), data = train)
+  as.numeric(predict(fit, newdata = test))
+}
+predict_m3 <- function(train, test){
+  fit <- lm(log(magnetic) ~ chemical, data = train)
+  yhat_log <- predict(fit, newdata = test)
+  as.numeric(exp(yhat_log))  # 反变换回 y
+}
+predict_m4 <- function(train, test){
+  fit <- lm(log(magnetic) ~ log(chemical), data = train)
+  yhat_log <- predict(fit, newdata = test)
+  as.numeric(exp(yhat_log))
+}
+
+# 留二交叉验证主函数（默认 MSE）
+l2ocv_mse <- function(dat, pred_fun){
+  pairs <- combn(nrow(dat), 2)  # 所有两两组合
+  errs <- numeric(ncol(pairs))
+  y <- dat$magnetic
+  for(k in seq_len(ncol(pairs))){
+    test_idx <- pairs[, k]
+    train <- dat[-test_idx, , drop = FALSE]
+    test  <- dat[ test_idx, , drop = FALSE]
+    yhat  <- pred_fun(train, test)
+    errs[k] <- mean( (y[test_idx] - yhat)^2 )
+  }
+  mean(errs)
+}
+
+set.seed(1)
+mse_l2 <- c(
+  linear     = l2ocv_mse(dat, predict_m1),
+  quadratic  = l2ocv_mse(dat, predict_m2),
+  log_y      = l2ocv_mse(dat, predict_m3),
+  log_log    = l2ocv_mse(dat, predict_m4)
+)
+
+print(round(mse_l2, 4))
+which.min(mse_l2)  # L2O-CV下的优选模型
+```
+
+### 8.A
+
+Conduct a Monte Carlo study to estimate the coverage probabilities of
+the standard normal bootstrap confidence interval, the basic bootstrap
+confidence interval, and the percentile confidence interval. Sample from
+a normal population and check the empirical coverage rates for the
+sample mean. Find the proportion of times that the confidence intervals
+miss on the left,and the proportion of times that the confidence
+intervals miss on the right.
+
+比较以下三种 Bootstrap 置信区间的**覆盖率**及**左右端错失比例**（名义
+95%）：
+
+1.  **Standard normal
+    bootstrap（z\***）：$\bar X \pm z_{0.975}\,\widehat{SE}_{boot}$
+
+2.  **Basic**：$(2\hat\theta-q_{0.975}^*,\,2\hat\theta-q_{0.025}^*)$
+
+3.  **Percentile**：$(q_{0.025}^*,\,q_{0.975}^*)$
+
+    其中 $q^*$ 为 bootstrap 复制的分位数。
+
+```{r}
+boot_ci_mean <- function(x, B = 2000, alpha = 0.05){
+  n <- length(x)
+  idx <- matrix(sample.int(n, n*B, replace = TRUE), nrow = B)
+  xb  <- rowMeans(matrix(x[idx], nrow = B))
+  seB <- sd(xb)
+  xbar <- mean(x)
+  z <- qnorm(1 - alpha/2)
+
+  ci_norm <- c(xbar - z*seB, xbar + z*seB)
+  ci_perc <- quantile(xb, c(alpha/2, 1 - alpha/2), names = FALSE)
+  ci_basic <- c(2*xbar - ci_perc[2], 2*xbar - ci_perc[1])
+  list(norm = ci_norm, basic = ci_basic, perc = ci_perc)
+}
+
+sim_boot_cover <- function(M = 5000, n = 20, mu = 0, sigma = 1,
+                           B = 2000, alpha = 0.05, seed = 20251030) {
+  set.seed(seed)
+  count <- matrix(0, nrow = 3, ncol = 3,
+                  dimnames = list(c("Coverage","Miss.Left","Miss.Right"),
+                                  c("Normal","Basic","Percentile")))
+  for (m in 1:M) {
+    x <- rnorm(n, mu, sigma)
+    ci <- boot_ci_mean(x, B = B, alpha = alpha)
+    for (j in 1:3) {
+      L <- ci[[j]][1]; U <- ci[[j]][2]
+      if (mu >= L && mu <= U) count["Coverage", j]   <- count["Coverage", j] + 1
+      else if (mu < L)        count["Miss.Left", j]  <- count["Miss.Left", j] + 1
+      else                    count["Miss.Right", j] <- count["Miss.Right", j] + 1
+    }
+  }
+  round(count / M, 4)
+}
+
+tab <- sim_boot_cover(M = 5000, n = 20, B = 2000)
+tab
+```
+
+-   三类区间在该设定下都**略欠覆盖**（约 92.9%–93.1% vs 名义
+    95%），左右错失比较接近，右端稍多一点。
+
+-   对正态均值而言，随 $n$ 增加，覆盖会更接近 95%。
+
+### Question 2
+
+Suppose the population has the exponential distribution with rate
+$\lambda$, then the MLE of $\lambda$ is $\hat{\lambda}=1 / \bar{X}$,
+where $\bar{X}$ is the sample mean. It can be derived that the
+expectation of $\hat{\lambda}$ is $\lambda n /(n-1)$, so that the
+estimation bias is $\lambda /(n-1)$. The standard error of
+$\hat{\lambda}$ is $\lambda n /[(n-1) \sqrt{n-2}]$. Conduct a simulation
+study to verify the performance of the bootstrap method.
+
+-   The true value of $\lambda=2$.
+
+-   The sample size $n=5,10,20$.
+
+-   The number of bootstrap replicates $B=1000$.
+
+-   Repeat simulations for $m=1000$ times.
+
+-   Compare the mean bootstrap bias and bootstrap standard error with
+    the theoretical ones. Comment on the results.
+
+```{r}
+set.seed(20251030)
+
+# 单次：给定样本 x，做 B 次 bootstrap，返回 bias 与 SE 的估计
+boot_bias_se <- function(x, B = 1000){
+  n <- length(x)
+  xb <- replicate(B, mean(sample(x, n, replace = TRUE)))
+  lam_boot <- 1/xb
+  lam_hat  <- 1/mean(x)
+  c(bias = mean(lam_boot) - lam_hat,
+    se   = sd(lam_boot))
+}
+
+# 外层仿真：重复 m 次；返回 bootstrap 偏差与 SE 的“平均估计”
+sim_once <- function(lambda = 2, n = 10, B = 1000, m = 1000){
+  bias_b <- se_b <- lamhats <- numeric(m)
+  for(i in 1:m){
+    x <- rexp(n, rate = lambda)     # 从 Exp(lambda) 抽样
+    lamhats[i] <- 1/mean(x)
+    bs <- boot_bias_se(x, B = B)
+    bias_b[i] <- bs["bias"]
+    se_b[i]   <- bs["se"]
+  }
+  c(mean_boot_bias = mean(bias_b),
+    mean_boot_se   = mean(se_b),
+    mean_lamhat    = mean(lamhats),
+    sd_lamhat      = sd(lamhats))
+}
+
+# 跑 n = 5, 10, 20
+lambda <- 2
+ns <- c(5, 10, 20)
+out <- t(sapply(ns, function(n){
+  th_bias <- lambda/(n-1)
+  th_se   <- lambda*n/((n-1)*sqrt(n-2))
+  est <- sim_once(lambda = lambda, n = n, B = 1000, m = 1000)
+  c(theoretical_bias = th_bias,
+    theoretical_se   = th_se,
+    est)
+}))
+round(out, 4)
+```
+
+1.  **偏差（Bias）**
+
+    $n=10,20$时，**平均** bootstrap **偏差**与**理论偏差**几乎一致。
+
+    $n=5$ 时，bootstrap 偏差略高（0.569 vs 0.5），这是小样本 + 指标为
+    $1/\bar X$（非线性、右尾重）的典型现象。
+
+2.  **标准误（SE）**
+
+    $n=20$ 几乎和理论 SE 重合；$n=10$ 略高（0.810 vs 0.786）。
+
+    $n=5$ 明显**高估**（2.31 vs 1.44）。指数分布右尾重，小样本时
+    $\bar X$ 的抽样分布偏斜，$\hat\lambda=1/\bar X$
+    高度非线性，**非参数** bootstrap 在这种极端小样本
+    +强偏斜情形下对尾部波动的刻画偏保守，从而 SE 被抬高。
+
+3.  $\mathbb E(\hat\lambda)$ 的经验检验
+
+    外层均值 $\overline{\hat\lambda}$ 接近$\lambda n/(n-1)$。

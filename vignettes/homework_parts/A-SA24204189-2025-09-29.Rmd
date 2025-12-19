@@ -1,0 +1,112 @@
+
+```{r start3, include=FALSE}
+library(rbenchmark)
+knitr::opts_chunk$set(echo = TRUE)
+set.seed(1234)
+```
+
+## Homework 2
+
+### 6.3
+
+Write a function to compute a Monte Carlo estimate of the Beta(3, 3) cdf, and use the function to estimate F(x) for x = 0.1, 0.2, ... , 0.9. Compare the estimates with the values returned by the pbeta function in R.
+
+令 $X\sim\mathrm{Beta}(3,3)$，则 $F(x)=\mathbb P(X\le x)=\mathbb E[\mathbf 1\{X\le x\}]$。
+
+Monte Carlo：抽$X_1,\dots,X_m\stackrel{iid}{\sim}\mathrm{Beta}(3,3)$，用$\widehat F_m(x)=\frac1m\sum_{i=1}^m \mathbf 1\{X_i\le x\}$.
+
+标准误：$\mathrm{SE}=\sqrt{F(x)(1-F(x))/m}\approx \sqrt{\widehat F_m(1-\widehat F_m)/m}$。
+
+```{r}
+set.seed(2025)
+
+mc_beta_cdf <- function(x, m = 1e5){
+  mean(rbeta(m, 3, 3) <= x)
+}
+
+xs <- seq(0.1, 0.9, by = 0.1)
+mc  <- sapply(xs, mc_beta_cdf, m = 1e5)
+pb  <- pbeta(xs, 3, 3)
+se  <- sqrt(mc*(1 - mc)/1e5)
+out <- data.frame(x = xs, MC = mc, SE = se, pbeta = pb, Diff = mc - pb)
+print(out, digits = 6)
+```
+
+### 6.6
+
+In Example 6.7 the control variate approach was illustrated for Monte Carlo integration of
+
+$$
+\theta=\int_0^1 e^x d x
+$$
+
+Now consider the antithetic variate approach. Compute $\operatorname{Cov}\left(e^U, e^{1-U}\right)$ and $\operatorname{Var}\left(e^U+e^{1-U}\right)$, where $U \sim \operatorname{Uniform}(0,1)$. What is the percent reduction in variance of $\hat{\theta}$ that can be achieved using antithetic variates (compared with simple MC)?
+
+令$A=e^{U},\qquad B=e^{1-U}$, 反对称估计量取 $\hat\theta_{\text{anti}}=\tfrac12\{A+B\}$.
+
+易计算 $\mathbb E[A]=\mathbb E[B]=e-1$,$\mathrm{Var}(A)=\mathbb E[e^{2U}]-(\mathbb E[e^{U}])^2=\cfrac{e^2-1}{2}-(e-1)^2$, 及$\mathbb E[AB]=\mathbb E[e^{U}e^{1-U}]=\mathbb E[e]=e$, $\mathrm{Cov}(A,B)=\mathbb E[AB]-\mathbb E[A]\mathbb E[B]=e-(e-1)^2\ (<0)$.
+
+于是 $\mathrm{Var}(A+B)=2\mathrm{Var}(A)+2\mathrm{Cov}(A,B), \qquad \mathrm{Var}(\hat\theta_{\text{anti}}) =\tfrac14\mathrm{Var}(A+B) =\tfrac12[\mathrm{Var}(A)+\mathrm{Cov}(A,B)]$.
+
+用两个独立样本做的简单 MC对 $\theta$ 的方差是 $\mathrm{Var}(A)/2$.
+
+**方差降幅百分比**
+
+$1-\frac{\mathrm{Var}(\hat\theta_{\text{anti}})}{\mathrm{Var}(\text{简单MC})}
+=1-\frac{\mathrm{Var}(A)+\mathrm{Cov}(A,B)}{\mathrm{Var}(A)}
+=-\frac{\mathrm{Cov}(A,B)}{\mathrm{Var}(A)}=-\cfrac{2(e^2-3e+1)}{e^2-4e+3}\approx 96.77\%$.
+
+### 6.13
+
+Find two importance functions $f_1$ and $f_2$ that are supported on $(1, \infty)$ and are "close" to
+
+$$
+g(x)=\frac{x^2}{\sqrt{2 \pi}} e^{-x^2 / 2}, \quad x>1 .
+$$
+
+Which of your two importance functions should produce the smaller variance in estimating
+
+$$
+\int_1^{\infty} \frac{x^2}{\sqrt{2 \pi}} e^{-x^2 / 2} d x
+$$
+
+by importance sampling? Explain.
+
+**候选** $f_1$： 截断正态右尾 $f_1(x)=\dfrac{\phi(x)}{1-\Phi(1)}$,$x>1$（$\phi$,$\Phi$为 $N(0,1)$ 密度与分布）。
+
+**候选** $f_2$： $\chi$ 分布（df=3）的右尾 $\chi_3$ 密度：$f_{\chi_3}(x)=\sqrt{\tfrac{2}{\pi}}x^2e^{-x^2/2},x>0$。
+
+从而 $g(x)=\tfrac12 f_{\chi_3}(x)\quad\Rightarrow\quad f_2(x)=\frac{f_{\chi_3}(x)}{\mathbb P(\chi_3>1)},x>1$
+
+**方差比较：** 用 $f_2$ 时权重$w(x)=\frac{g(x)}{f_2(x)}=\tfrac12 \mathbb P(\chi_3>1)$ 为常数，故估计器方差为 0；而 $f_1$ 仅形状相近，方差 $>0$。因此 $f_2$更好。
+
+**积分解析值：** $\int_{1}^{\infty} g(x)dx =\tfrac12\mathbb P(\chi_3>1) =\tfrac12\big(1-F_{\chi^2_3}(1)\big)$.
+
+### Monte Carlo experiment
+
+-   For $n=10^4, 2 \times 10^4, 4 \times 10^4, 6 \times 10^4, 8 \times 10^4$, apply the fast sorting algorithm ( R function sort) to randomly permuted numbers of $1, \ldots, n$.
+-   Use R function rbenchmark::benchmark to count computation time (with 1000 replications), denoted by $a_n$.
+-   Regress $a_n$ on $t_n:=n \log (n)$, and graphically show the results (scatter plot and regression line).
+
+```{r}
+ns <- 10^4 * c(1,2,4,6,8)
+
+bench_one <- function(n, reps = 1000){
+  x <- sample.int(n)
+  b <- benchmark(sort(sample.int(n)),
+                 replications = reps, columns = c("elapsed"))
+  b$elapsed / reps  # 每次的平均秒数
+}
+
+a <- sapply(ns, bench_one)  # 平均耗时
+t <- ns * log(ns)
+
+df <- data.frame(n = ns, t = t, a = a)
+fit <- lm(a ~ t, data = df)
+
+print(df)
+print(summary(fit))
+
+plot(df$t, df$a, pch = 19, xlab = "t_n = n log n", ylab = "a_n (seconds)")
+abline(fit, lwd = 2)
+```

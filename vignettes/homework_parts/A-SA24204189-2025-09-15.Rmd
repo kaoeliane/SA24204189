@@ -1,0 +1,294 @@
+
+```{r start, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(GGally)
+library(ggcorrplot)
+library(cowplot)
+library(purrr)
+library(broom)
+library(geepack)
+library(rms)
+library(nlme)
+library(multcomp)
+library(clubSandwich)
+library(mice)
+library(scales)
+library(rbenchmark)
+library(bootstrap)
+library(DAAG)
+library(boot)
+library(Rcpp)
+library(microbenchmark)
+library(MASS)
+```
+
+## Homework 0
+
+Use knitr to produce at at least 3 examples where text is mixed with figures, tables and mathematical formulas.
+
+### Example 1
+
+假设 $x \in \mathbb{R}^2$ 来自混合高斯模型: $$
+    x \sim \pi_1 N\left(\mu_1, \Sigma\right)+\pi_2 N\left(\mu_2, 2.25 \Sigma\right)+\pi_3 N\left(\mu_3, 4 \Sigma\right)
+    $$这里 $\pi_1=0.6, \pi_2=0.25, \pi_3=0.15, \mu_1=(0,0)^{\top}, \mu_2=(5,5)^{\top}, \mu_3=(-1,5)^{\top}$, $\Sigma=\left(\sigma_{i j}\right), \sigma_{11}=\sigma_{22}=1$, 以及 $\sigma_{12}=\sigma_{21}=0.5$. 生成 $n=500$ 个服从上述混合高斯模型的样本。我们希望利用 EM 算法对样本进行类别 $K=3$ 的聚类问题。初始值取值如下 $\left(\pi_1^{(0)}, \pi_2^{(0)},\ \pi_3^{(0)}\right)=(0.5,0.4,0.1),\ \mu_1^{(0)}=(1,1)^{\top},\ \mu_2^{(0)}=(2,5)^{\top},\ \mu_3^{(0)}=(-2,-2)^{\top}$, $\Sigma^{(0)}=I_2$, 并考虑恰当的收敛准则。
+
+```{r 生成随机数}
+    N <- 500 # 样本量
+    sigma <- matrix(c(1,0.5,0.5,1),nrow = 2)
+    F <- function(p1, p2){
+      X <- matrix(0, nrow = N, ncol = 2) 
+      for(i in 1:N){
+        u <- runif(1) 
+        if(u < p1)
+          X[i,] <- mvrnorm(1, mu = c(0,0), Sigma = sigma)
+        else if(u > (p1 + p2))
+          X[i,] <- mvrnorm(1, mu = c(-1,5), Sigma = 4*sigma)
+        else
+          X[i,] <- mvrnorm(1, mu = c(5,5), Sigma = 2.25*sigma)
+      }
+      return (X) 
+    }
+    x <- F(0.6,0.25)
+```
+
+#### 1.1
+
+利用 EM 算法估计混合高斯模型中的系数 $\theta=\left\{\pi_k, \mu_k, k=1,2,3 ; \Sigma\right\}$。并比较与真实值之间的差异。
+
+```{r}
+n <-  10000 # 最大迭代次数
+
+# initialization
+L <- c(.5, .4, .1) 
+mu <- matrix(c(1,1,2,5,-2,-2),ncol = 2, byrow = TRUE)
+sigma <- diag(1, nrow = 2)
+tol <- .Machine$double.eps
+L.old <- L + 1
+j <- 0
+
+while((sum(abs(L - L.old)/L.old) >= tol)&(j < n)){
+  L.old <- L
+  f1 <- dmvnorm(x, mu[1,], sigma)
+  f2 <- dmvnorm(x, mu[2,], 2.25 * sigma)
+  f3 <- dmvnorm(x, mu[3,], 4 * sigma)
+  py <- L[1]*f1 / (L[1]*f1 + L[2]*f2 + L[3]*f3) # 计算后验概率
+  qy <- L[2]*f2 / (L[1]*f1 + L[2]*f2 + L[3]*f3) 
+  ry <- L[3]*f3 / (L[1]*f1 + L[2]*f2 + L[3]*f3) 
+  post_probs <- matrix(c(py,qy,ry), ncol = 3)
+  
+  pi1 <- sum(py) / N # update pi
+  pi2 <- sum(qy) / N
+  pi3 <- sum(ry) / N
+  
+  L <- c(pi1, pi2, pi3) # updata pis
+  L <- L/sum(L)
+  
+  mu1 <- c(sum(py * x[,1]), sum(py * x[,2]))/sum(py) # update mu
+  mu2 <- c(sum(qy * x[,1]), sum(qy * x[,2]))/sum(qy)
+  mu3 <- c(sum(ry * x[,1]), sum(ry * x[,2]))/sum(ry)
+  mu <- matrix(c(mu1, mu2, mu3),nrow = 3, byrow = TRUE) # update mus
+  
+  sigma_new <- array(dim = c(2, 2, 3))
+  
+  for (k in 1:3) {
+  weighted_diff <- matrix(c(x[,1]-mu[k,1],x[,2]-mu[k,2]),ncol = 2)
+  sigma_new[, , k] <- t(weighted_diff) %*% (post_probs[, k] * weighted_diff) / sum(post_probs[, k])
+  }
+  sigma <- (sigma_new[,,1] + sigma_new[,,2]/2.25 + sigma_new[,,3]/4)/3
+  
+  j <- j + 1
+}
+
+fit <- list(pi = L,mu = mu, sigma = sigma, iter = j)
+print(fit)
+```
+
+#### 1.2
+
+算法收敛后, 利用 Bayes 准则给每个样本赋予标签: $$
+    y_i=\underset{k=1,2,3}{\operatorname{argmax}} p_{i k}^{(t)}
+    $$ 这里 $p_{i k}^{(t)}=\operatorname{Pr}\left(J_i=k \mid x_i, \theta_t\right) \quad$ (记号详见课件 6）。
+
+```{r}
+y <- c()
+for(i in 1:N)
+  y[i] <- max(py[i],qy[i],ry[i])
+```
+
+#### 1.3
+
+做两幅散点图, 一个是没有标签的样本散点图, 一个是通过 EM 算法赋予标签后的样本散点图。观察聚类效果。
+
+```{r}
+assigned_labels <- apply(post_probs, 1, which.max)
+
+# 绘制没有标签的样本散点图
+df <- data.frame(x = x[, 1], y = x[, 2])
+ggplot(df, aes(x, y)) + geom_point() + labs(title = "Scatter Plot (Unlabeled)")
+
+# 绘制通过EM算法赋予标签后的样本散点图
+df_labeled <- data.frame(x = x[, 1], y = x[, 2], label = factor(assigned_labels))
+ggplot(df_labeled, aes(x, y, color = label)) + geom_point() + labs(title = "Scatter Plot (Labeled)")
+```
+
+### Example 2: 用变换法生成如下分布的随机数
+
+#### 2.1 $\operatorname{Beta}(n, 1)$ 分布
+
+密度为 $$
+    p(x)=n x^{n-1}, x \in[0,1]
+    $$
+
+容易得到其分布函数$F(x)=x^n, x \in[0,1]$,则其反函数为$F^{-1}(u)=u^{1 \over n},u \in[0,1]$,从而$X=U^{1 \over n}$为满足$\operatorname{Beta}(n, 1)$ 分布的随机数。 取 $n=6$ 进行模拟生成：
+
+```{r}
+set.seed(18)
+lambda <- 6
+n <- 100
+X <- rep(5,n)
+u <- runif(n)
+n <- 6
+x2 <- u^(1/n)
+plot(density(x2),ylim = c(0,4))
+```
+
+由此可得到其经验分布
+
+#### 2.2 柯西分布
+
+密度为 $$
+    p(x)=\frac{1}{\pi\left(1+x^2\right)}, x \in(-\infty, \infty)
+    $$
+
+```         
+其分布函数$F(x)=\frac{1}{\pi}(\arctan x+\frac{\pi}{2})$,对应反函数为$x=F^{-1}(u)=\tan (\pi u- \frac{\pi}{2})$
+```
+
+```{r}
+pi  <- 3.14
+x4 <- tan(pi*u-pi/2)
+plot(density(x4))
+```
+
+#### 2.3 威布尔分布
+
+密度为 $$
+    p(x)=\frac{\alpha}{\eta} x^{\alpha-1} e^{-\frac{x^\alpha}{\eta}}, x>0(\alpha>0, \eta>0)
+    $$其密度函数 $F(x)=\int_0^x \frac{\alpha}{\eta} t^{\alpha-1} e^{-\frac{t^\alpha}{\eta}}\mathrm{d}t=\int_0^x e^{-\frac{t^\alpha}{\eta}}\mathrm{d}\frac{t^\alpha}{\eta}=1-e^{-\frac{x^\alpha}{\eta}}=u$
+
+对应反函数 $x=F^{-1}(u)=(-\eta\ln (1-u))^{1 \over \alpha}$, 由于$1-U$与$U$同分布，可取$X=(-\eta\ln U)^{1 \over \alpha}$ 为满足威布尔分布的随机数。
+
+取 $\alpha=2,\ \eta=4$ 模拟生成：
+
+```{r}
+alpha <- 3
+eta <- 4
+x6 <- (-eta*log(u))^(1/alpha)
+plot(density(x6))
+```
+
+### Example 3
+
+Multicenter AIDS Cohort Study (MACS) data. This data set contains repeated measures on n = 307 subjects that were living with HIV, the virus that causes AIDS. The primary variable of interest is the number of CD4 cells, which is an immunologic marker of the impact of HIV that was taken at approximately semi-annual follow-up visits. The count of CD8 cells, another type of immune cell, is also included. The dataset contains measurements obtained in the first 4 years after acquisition of HIV infection and excludes subjects that died within the first 4 years. Some subjects miss scheduled visits or choose to discontinue study participation and thus have fewer than the expected number of measurements.
+
+#### 3.1 The Dataset
+
+```{r}
+# Load the dataset shipped with the package
+csv_path <- system.file("extdata", "macs.csv", package = "SA24204189")
+stopifnot(nzchar(csv_path))
+
+dat <- read.csv(csv_path, header = TRUE, sep = ",")
+data <- dplyr::select(dat,-1)
+data$year <- (as.numeric(data$months)-1)%/%12+1
+```
+
+#### 3.2 Exploratory Data Analysis
+
+The purpose of this analysis is to use graphics to describe the important characteristics of the data.
+
+(a) What is the distribution of baseline viral load? How many individuals are in each category (low, medium, high)?
+
+    ```{r}
+    data %>% distinct(id,.keep_all = TRUE) -> data_unique
+    summary(data_unique[,"vload0"],na.rm = TRUE)
+    low <- sum(data_unique[,"vload0"]<15000,
+               na.rm = TRUE)
+    medium <- sum((data_unique[,"vload0"]<46000)&(data_unique[,"vload0"]>=15000),
+                  na.rm = TRUE)
+    high <- sum(data_unique[,"vload0"]>=46000,na.rm = TRUE)
+    plot(density(data_unique$vload0 %>% na.omit()), main = "KDE of baseline viral load")
+    ```
+
+    The distribution of baseline viral load is right-skewed, with most values concentrated at the lower end.
+
+    ```{r}
+    cat(low,"individuals have low baseline viral load.\n")
+    cat(medium,"individuals have medium baseline viral load.\n")
+    cat(high,"individuals have high baseline viral load.\n")
+    ```
+
+(b) Create a profile plot of the data. How do average CD4 counts change over time for groups defined by baseline viral load? What is the overall pattern? Are there any differences in different categories? Briefly report your findings.
+
+    ```{r}
+    data_low <- data %>% filter(vload0 < 15000)
+    data_medium <- data %>% filter(vload0 %in% 15000:46000)
+    data_high <- data %>% filter(vload0 >=46000)
+    month <- sort(unique(data[which(!(is.na(data[,"vload0"]))),"months"],na.rm = T))
+
+    cd4_low <- NULL
+    for(i in 1:48){
+      data_low %>% filter(months == i) -> data_month
+      cd4_low[i] <- round(mean(data_month$cd4,na.rm = TRUE),2)
+    }
+    cd4_medium <- NULL
+    for(i in 1:48){
+      data_medium %>% filter(months == i) -> data_month
+      cd4_medium[i] <- round(mean(data_month$cd4,na.rm = TRUE),2)
+    }
+    cd4_high <- NULL
+    for(i in 1:48){
+      data_high %>% filter(months == i) -> data_month
+      cd4_high[i] <- round(mean(data_month$cd4,na.rm = TRUE),2)
+    }
+    CD4 <- data.frame(rbind(cbind(1:48,cd4_low,"low"),
+                            cbind(1:48,cd4_high,"high"),
+                            cbind(1:48,cd4_medium,"medium")))
+    colnames(CD4) <- c("month","cd4","category")
+    CD4$cd4 <- as.numeric(CD4$cd4);CD4$month <- as.numeric(CD4$month)
+    CD4.1 <- CD4 %>% filter(!(is.nan(cd4)))
+    ```
+
+    ```{r}
+    CD4.1 %>%
+    ggplot(aes(x=month, y=cd4, group=category, col=category)) + 
+      geom_line(aes(linetype=category)) +
+      geom_point() +
+      xlab("Month") + ylab("CD4 counts") + 
+      ggtitle("Average CD4 counts change over time for different categories") +
+      theme_classic(base_size = 14) +
+      scale_x_continuous(breaks = seq(3,48,3))
+    ```
+
+    All groups show a downward trend, with the low viral load group maintaining higher counts throughout, in other words, individuals with lower baseline viral loads tend to have better CD4 preservation over time.
+
+(c) How could one explore CD4 counts both over time and by baseline viral load?
+
+    To analyze CD4 counts over time and baseline viral load, we can fit a linear mixed-effects model with fixed effects for time (months) and baseline viral load (vload0), and their interaction to assess how CD4 counts change over time across different viral load groups. Use random effects to account for individual differences in CD4 baseline levels or progression over time.
+
+(d) How much missing data is present? How is it distributed - any patterns by time point, covariate values, outcome values, etc.?
+
+    ```{r}
+    cat(sum(is.na(data_unique$vload0)),"baseline viral load are missing.\n")
+    cat(sum(is.na(data$cd4)),"CD4+ counts are missing.")
+    ```
+
+    -   Check if missing CD4 counts data is concentrated at specific time points
+
+    ```{r}
+        table(data$months[which(is.na(data$cd4))])
+    ```

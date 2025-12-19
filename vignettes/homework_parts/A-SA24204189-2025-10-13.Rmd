@@ -1,0 +1,202 @@
+
+```{r start4, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(ggplot2)
+```
+
+## Homework 3
+
+### 6.15
+
+Obtain the stratified importance sampling estimate in Example 6.14 and compare it with the result of Example 6.11.
+
+#### Example 6.14 (Example 6.11, cont.).
+
+In Example 6.11 our best result was obtained with importance function $f_3(x)=e^{-x} /\left(1-e^{-1}\right), 0<x<1$. From 10000 replicates we obtained the estimate $\hat{\theta}=0.5257801$ and an estimated standard error 0.0970314 . Now divide the interval $(0,1)$ into five subintervals, $(j / 5,(j+1) / 5), j=0,1, \ldots, 4$.
+
+Then on the $j^{\text {th }}$ subinterval variables are generated from the density
+
+$$
+\frac{5 e^{-x}}{1-e^{-1}}, \quad \frac{j-1}{5}<x<\frac{j}{5} .
+$$
+
+The implementation is left as an exercise.
+
+#### Example 6.11 (Choice of the importance function).
+
+In this example (from [69, p. 728]) several possible choices of importance functions to estimate
+
+$$
+\int_0^1 \frac{e^{-x}}{1+x^2} d x
+$$
+
+by importance sampling method are compared. The candidates for the importance functions are
+
+$$
+\begin{aligned}
+& f_0(x)=1, \quad 0<x<1, \\
+& f_1(x)=e^{-x}, \quad 0<x<\infty, \\
+& f_2(x)=\left(1+x^2\right)^{-1} / \pi, \quad-\infty<x<\infty, \\
+& f_3(x)=e^{-x} /\left(1-e^{-1}\right), \quad 0<x<1, \\
+& f_4(x)=4\left(1+x^2\right)^{-1} / \pi, \quad 0<x<1 .
+\end{aligned}
+$$
+
+估计 $I=\int_0^1 \cfrac{e^{-x}}{1+x^2}dx$:
+
+用 6.11 的最佳重要性分布 $f_3(x)=e^{-x}/(1-e^{-1}),\,x\in(0,1)$ ，再做 5 份分层 $[j/5,(j+1)/5)$。
+
+普通 IS 估计量：$\hat I=(1-e^{-1})\,\overline{\frac{1}{1+X^2}}$, $X\sim f_3$。
+
+分层 IS：把 (0,1) 划成 5 层，令 $p_j=\Pr_{f_3}(X\in A_j)$，各层等量抽样 $m=n/5$，层内用 $f_3f$ 的条件分布抽样；估计量 $\hat I_{\text{str}}=\sum_{j=1}^5 p_j\,\overline{Y}_j,\quad Y=\frac{1-e^{-1}}{1+X^2}$.
+
+```{r}
+## 6.15 ------------------------------------------------------------
+set.seed(1)
+n  <- 10000
+K  <- 5
+m  <- n / K
+exp1 <- exp(-1)
+
+## ----- 普通 IS（f3）-----
+rinv_trunc_exp01 <- function(n){
+  # 采样：X ~ density ∝ e^{-x} on (0,1)
+  u <- runif(n)
+  -log(1 - u*(1 - exp1))
+}
+x  <- rinv_trunc_exp01(n)
+w  <- (1 - exp1) / (1 + x^2)
+I_is  <- mean(w)
+se_is <- sd(w)/sqrt(n)
+
+## ----- 分层 IS -----
+# 层概率 p_j under f3
+p_j <- sapply(0:4, function(j){
+  a <- j/5; b <- (j+1)/5
+  (exp(-a) - exp(-b)) / (1 - exp1)
+})
+# 层内抽样（f3 的条件分布）：F(x|a,b)= (e^{-a}-e^{-x})/(e^{-a}-e^{-b})
+r_trunc_exp_ab <- function(m, a, b){
+  u <- runif(m)
+  -log( exp(-a) - u*(exp(-a) - exp(-b)) )
+}
+
+means_j <- numeric(K)
+vars_j  <- numeric(K)
+for(j in 0:4){
+  a <- j/5; b <- (j+1)/5
+  xj <- r_trunc_exp_ab(m, a, b)
+  yj <- (1 - exp1)/(1 + xj^2)
+  means_j[j+1] <- mean(yj)
+  vars_j[j+1]  <- var(yj)
+}
+I_strat <- sum(p_j * means_j)
+# 分层方差估计：sum p_j^2 * s_j^2 / m
+se_strat <- sqrt( sum( (p_j^2) * (vars_j/m) ) )
+
+cat(sprintf("普通IS:    I=%.6f, SE=%.6f\n", I_is, se_is))
+cat(sprintf("分层IS:    I=%.6f, SE=%.6f\n", I_strat, se_strat))
+cat(sprintf("方差缩减倍数 ≈ (SE_IS/SE_STRAT)^2 = %.1f\n", (se_is/se_strat)^2))
+```
+
+### 7.3
+
+Plot the power curves for the $t$-test in Example 7.9 for sample sizes 10, 20, 30, 40, and 50 , but omit the standard error bars. Plot the curves on the same graph, each in a different color or different line type, and include a legend. Comment on the relation between power and sample size.
+
+模型与 Example 7.9 一致：$\sigma=100$，$H_0:\mu=500$，备择 $>$。横轴取 $\mu\in\{450,460,\ldots,650\}$。
+
+```{r}
+## 7.3 ------------------------------------------------------------
+set.seed(2)
+
+t_power_curve <- function(n, m=2000){
+  mu0 <- 500; sigma <- 100
+  mus <- seq(450, 650, by=10)
+  power <- numeric(length(mus))
+  for(i in seq_along(mus)){
+    mu1 <- mus[i]
+    p <- replicate(m, {
+      x <- rnorm(n, mean=mu1, sd=sigma)
+      t.test(x, alternative="greater", mu=mu0)$p.value
+    })
+    power[i] <- mean(p <= 0.05)
+  }
+  data.frame(n=factor(n), mu=mus, power=power)
+}
+
+ns <- c(10,20,30,40,50)
+df <- do.call(rbind, lapply(ns, t_power_curve))
+
+ggplot(df, aes(x=mu, y=power, color=n)) +
+  geom_line(size=1) +
+  geom_vline(xintercept=500, linetype=2) +
+  scale_y_continuous(limits=c(0,1)) +
+  labs(x=expression(mu), y="Empirical power", color="n",
+       title="Power curves for one-sided t-test (alpha=0.05)") +
+  theme_minimal(base_size = 12)
+```
+
+$n$ 越大，曲线越陡且整体功效更高；当 $\mu$ 远离 500，功效趋近 1。
+
+### 7.6
+
+Suppose a $95 \%$ symmetric $t$-interval is applied to estimate a mean, but the sample data are non-normal. Then the probability that the confidence interval covers the mean is not necessarily equal to 0.95 . Use a Monte Carlo experiment to estimate the coverage probability of the $t$-interval for random samples of $\chi^2(2)$ data with sample size $n=20$. Compare your $t$-interval results with the simulation results in Example 7.4. (The $t$-interval should be more robust to departures from normality than the interval for variance.)
+
+设总体 $X\sim\chi^2(2)$（均值 2），样本量 $n=20$。构造对均值的 95% 对称 t 区间 $\bar X \pm t_{0.975,19}\,S/\sqrt{n}$​，用Monte-Carlo估计其实际覆盖率。
+
+```{r}
+## 7.6 ------------------------------------------------------------
+set.seed(3)
+
+coverage_t_interval <- function(m=100000, n=20){
+  mu <- 2
+  tcrit <- qt(0.975, df=n-1)
+  ok <- replicate(m, {
+    x  <- rchisq(n, df=2)
+    xb <- mean(x); s <- sd(x)
+    (abs(xb - mu) <= tcrit * s / sqrt(n))
+  })
+  mean(ok)
+}
+
+cov_hat <- coverage_t_interval()
+cat(sprintf("t-区间在 χ^2(2)（n=20）下的覆盖率估计：%.3f\n", cov_hat))
+```
+
+显著低于 0.95；与 7.4 中“方差区间对正态性更敏感”一致，但 $t$-均值区间相对更稳健
+
+### 7.A
+
+Use Monte Carlo simulation to investigate whether the empirical Type I error rate of the $t$-test is approximately equal to the nominal significance level $\alpha$, when the sampled population is non-normal. The $t$-test is robust to mild departures from normality. Discuss the simulation results for the cases where the sampled population is (i) $\chi^2(1)$, (ii) $\operatorname{Uniform}(0,2)$, and (iii) Exponential(rate=1). In each case, test $H_0: \mu=\mu_0$ vs $H_0: \mu \neq \mu_0$, where $\mu_0$ is the mean of $\chi^2(1)$, $\operatorname{Uniform}(0,2)$, and Exponential $(1)$, respectively.
+
+检验 $H_0:\mu=\mu_0$（$\mu_0$ 取各分布真均值），双侧 $\alpha=0.05$，样本量 $n=20$。比较三种总体：$\chi^2(1)$、$\text{Uniform}(0,2)$、$\text{Exponential}(1)$。
+
+```{r}
+## 7.A ------------------------------------------------------------
+set.seed(4)
+
+type1_t_test <- function(dist, m=100000, n=20){
+  mu0 <- switch(dist,
+                "chi2_1" = 1.0,
+                "unif_0_2" = 1.0,
+                "exp_1" = 1.0)
+  rej <- replicate(m, {
+    x <- switch(dist,
+                "chi2_1"   = rchisq(n, df=1),
+                "unif_0_2" = runif(n, 0, 2),
+                "exp_1"    = rexp(n, rate=1))
+    t.test(x, mu=mu0, alternative="two.sided")$p.value <= 0.05
+  })
+  mean(rej)
+}
+
+r_chi2  <- type1_t_test("chi2_1")
+r_unif  <- type1_t_test("unif_0_2")
+r_exp   <- type1_t_test("exp_1")
+
+cat(sprintf("Type I error  χ^2(1):   %.3f\n", r_chi2))
+cat(sprintf("Type I error  U(0,2):   %.3f\n", r_unif))
+cat(sprintf("Type I error  Exp(1):   %.3f\n", r_exp))
+```
+
+$\chi^2(1) \approx 0.107$ 偏大、$\text{Uniform}(0,2) \approx 0.052$ 接近 0.05、$\text{Exponential}(1) \approx 0.081$ 偏大, 说明 $t$ 检验对轻度非正态较稳健（如均匀），但对强偏态/重尾（如$\chi^2(1)$、指数）的一类错率会上浮。

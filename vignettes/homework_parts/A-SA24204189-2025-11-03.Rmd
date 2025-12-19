@@ -1,0 +1,160 @@
+
+## Homework 6
+
+### 1. 证明 Metropolis–Hastings 采样器的平稳分布是目标分布$f(x)$（连续情形）
+
+Prove that the stationary distribution of the M-H sampler with proposal distribution $g (r |s)$ is the target distribution $f (x )$ in the CONTINUOUS case.
+
+证明 Metropolis–Hastings (M–H) 采样器的平稳分布是目标分布 $f(x)$。
+
+M–H 转移核定义为： $$
+K(s,\mathrm{d}r)=g(r\mid s)\alpha(s,r)\,\mathrm{d}r+
+\Big(1-\int g(u\mid s)\alpha(s,u)\,\mathrm{d}u\Big)\delta_s(\mathrm{d}r),
+$$ 其中接受概率为： $$
+\alpha(s,r)=\min\!\left(1,\frac{f(r)g(s\mid r)}{f(s)g(r\mid s)}\right).
+$$
+
+对任意 $s \neq r$， $$
+f(s)K(s,\mathrm{d}r)=f(s)g(r\mid s)\alpha(s,r)\,\mathrm{d}r.
+$$
+
+1.  若 $\frac{f(r)g(s|r)}{f(s)g(r|s)} \le 1$
+
+    则 $\alpha(s,r)=\frac{f(r)g(s|r)}{f(s)g(r|s)}$， $$
+    f(s)g(r|s)\alpha(s,r)=f(r)g(s|r).
+    $$
+
+2.  若 $\frac{f(r)g(s|r)}{f(s)g(r|s)} > 1$
+
+    则 $\alpha(s,r)=1$，反向接受率为 $$
+    \alpha(r,s)=\frac{f(s)g(r|s)}{f(r)g(s|r)}.
+    $$ 同样可得： $$
+    f(s)g(r|s)=f(r)g(s|r)\alpha(r,s).
+    $$
+
+3.  合并两种情况
+
+    统一为： $$
+    f(s)g(r|s)\alpha(s,r)=f(r)g(s|r)\alpha(r,s).
+    $$ 故有 $$
+    f(s)K(s,\mathrm{d}r)=f(r)K(r,\mathrm{d}s),
+    $$ 得证。
+
+### 10.3 两样本 Cramér–von Mises 置换检验
+
+Implement the two-sample Cramér-von Mises test for equal distributions as a permutation test using: $$W^2 = \cfrac{U}{nm(n+m)}-\cfrac{4nm-1}{6(n+m)}$$ Apply the test to the data in Examples 10.1 and 10.2.
+
+$$
+U=\sum_{i=1}^{n}(R_i-i)^2+\sum_{j=1}^{m}(S_j-j)^2,
+$$ $R_i, S_j$ 为两样本合并后排序的秩。
+
+```{r}
+cvm_twosample <- function(x, y, R = 9999, seed = 1) {
+  set.seed(seed)
+  n <- length(x); m <- length(y); N <- n + m
+  z <- c(x, y)
+
+  # 合并后一次性计算秩（允许 ties，用平均秩）
+  r_all <- rank(z, ties.method = "average")
+
+  # 原始分组的秩：用索引拿到两组的秩，避免 setdiff 丢失重复秩
+  idx_x <- seq_len(n)
+  idx_y <- (n + 1):N
+  Rx <- r_all[idx_x]
+  Ry <- r_all[idx_y]
+
+  # 教材式(10.14)：U 由各自排序后的秩与 1:n / 1:m 的偏差平方和组成
+  U  <- sum((sort(Rx) - seq_len(n))^2) +
+        sum((sort(Ry) - seq_len(m))^2)
+  W0 <- U / (n * m * N) - (4 * n * m - 1) / (6 * N)
+
+  # ----- 置换分布 -----
+  W_perm <- numeric(R)
+  inds   <- seq_len(N)
+  for (b in seq_len(R)) {
+    k      <- sample(inds, size = n, replace = FALSE)  # 置换后的“第一组”索引
+    k_comp <- inds[-k]                                 # 补集索引 = “第二组”
+    Rx_b   <- r_all[k]                                 # 直接按索引取秩（不去重）
+    Ry_b   <- r_all[k_comp]
+
+    U_b    <- sum((sort(Rx_b) - seq_len(n))^2) +
+              sum((sort(Ry_b) - seq_len(m))^2)
+    W_perm[b] <- U_b / (n * m * N) - (4 * n * m - 1) / (6 * N)
+  }
+
+  pval <- mean(W_perm >= W0)
+  list(stat = W0, p.value = pval)
+}
+
+## -------------------------------
+## chickwts 的 soybean vs linseed
+## -------------------------------
+data(chickwts)
+x <- sort(chickwts$weight[chickwts$feed == "soybean"])
+y <- sort(chickwts$weight[chickwts$feed == "linseed"])
+
+res_cvm <- cvm_twosample(x, y, R = 4999, seed = 2025)
+res_cvm$stat      # CvM 统计量 W^2
+res_cvm$p.value   # 置换 p 值
+```
+
+### 10.7
+
+The Count 5 test for equal variances in Section 7.4 is based on the maximum number of extreme points. Example 7.15 shows that the Count 5 criterion is not applicable for unequal sample sizes. Implement a permutation test for equal variance based on the maximum number of extreme points that applies when sample sizes are not necessarily equal. Repeat Example 7.15 using the permutation test.
+
+-   样本分别中心化（去均值）
+
+-   统计量： $C = \max(c_x, c_y),$ 其中\$ c_x\$ 为落在对方样本范围之外的 $x$ 值数目， $c_y$ 为落在对方样本范围之外的 $y$ 值数目。
+
+```{r}
+count5_stat <- function(x, y) {
+  x <- x - mean(x)
+  y <- y - mean(y)
+  cx <- sum(x < min(y) | x > max(y))
+  cy <- sum(y < min(x) | y > max(x))
+  max(cx, cy)
+}
+
+count5_permtest <- function(x, y, R = 9999, seed = 1) {
+  set.seed(seed)
+  n <- length(x); m <- length(y)
+  C0 <- count5_stat(x, y)
+  z <- c(x - mean(x), y - mean(y))
+  N <- n + m
+  Cb <- numeric(R)
+  for (b in 1:R) {
+    k <- sample(1:N, size = n, replace = FALSE)
+    x_b <- z[k]; y_b <- z[-k]
+    Cb[b] <- count5_stat(x_b, y_b)
+  }
+  pval <- mean(Cb >= C0)
+  list(stat = C0, p.value = pval)
+}
+
+## -------------------------------------------
+## 复现 Example 7.15，但用置换法评估 I 类错误
+## -------------------------------------------
+set.seed(2025)
+
+# 场景 A：n1=20, n2=30
+n1 <- 20; n2 <- 30
+m  <- 2000  # 重复次数
+alpha <- 0.05
+rejA <- replicate(m, {
+  x <- rnorm(n1, 0, 1)
+  y <- rnorm(n2, 0, 1)
+  p <- count5_permtest(x, y, R = 1999)$p.value
+  p < alpha
+})
+mean(rejA)  # 经验型 I 类错误率
+
+# 场景 B：n1=20, n2=50
+n1 <- 20; n2 <- 50
+rejB <- replicate(m, {
+  x <- rnorm(n1, 0, 1)
+  y <- rnorm(n2, 0, 1)
+  p <- count5_permtest(x, y, R = 1999)$p.value
+  p < alpha
+})
+mean(rejB)  # 经验型 I 类错误率
+```

@@ -1,0 +1,296 @@
+
+## Homework 7
+
+```{r , include=FALSE}
+library(scales)
+knitr::opts_chunk$set(echo = TRUE)
+# 设置R的图形输出字体为系统默认的中文字体
+
+```
+
+### Question 1
+
+考虑模型
+$P(Y=1 \mid X_1,X_2,X_3) = \frac{1}{1+\exp\{-(\alpha + b_1 X_1 + b_2 X_2 + b_3 X_3)\}}$,
+其中\
+$X_1 \sim \text{Poisson}(1)$,
+
+$X_2 \sim \text{Exp}(1)$
+
+$X_3 \sim \text{Bernoulli}(0.5)$。
+
+1.  仿照 slide p11 的 R 代码，写一个 **R 函数**，输入为
+    $(N,b_1,b_2,b_3,f_0)$，输出满足 $E\{P(Y=1 \mid X_1,X_2,X_3)\} = f_0$
+    的 $\alpha$。
+
+2.  利用该函数，在$N = 10^6,\quad b_1 = 1,\ b_2 = 1,\ b_3 = -1,\quad
+    f_0 \in \{0.1,\,0.01,\,0.001,\,0.0001\}$ 下计算对应的 $\alpha$。
+
+作散点图：横轴为 $-\log(f_0)$，纵轴为对应的 $\alpha$。
+
+```{r}
+# logistic_alpha 函数：
+
+# 给定 N, b1, b2, b3, f0，数值求解使得 mean(p) - f0 = 0 的 alpha
+
+logistic_alpha <- function(N, b1, b2, b3, f0, seed = 12345) {
+set.seed(seed)   # 固定随机种子，保证可重复
+
+# 生成自变量样本
+
+x1 <- rpois(N, lambda = 1)        # X1 ~ Poisson(1)
+x2 <- rexp(N, rate = 1)           # X2 ~ Exp(1)
+x3 <- rbinom(N, size = 1, prob = 0.5)  # X3 ~ Bernoulli(0.5)
+
+# 定义方程 g(alpha) = mean(p(alpha)) - f0
+
+g <- function(alpha) {
+eta <- alpha + b1 * x1 + b2 * x2 + b3 * x3
+p   <- 1 / (1 + exp(-eta))      # logistic 函数
+mean(p) - f0
+}
+
+# 用 uniroot 在较大的区间内搜索根
+
+# 这里取 [-30, 30]，实际可视情况调整
+
+sol <- uniroot(g, interval = c(-30, 30))
+
+return(sol$root)
+}
+
+# 测试一下单个参数
+
+logistic_alpha(N = 1e5, b1 = 1, b2 = 1, b3 = -1, f0 = 0.1)
+
+N  <- 1e6
+b1 <- 1
+b2 <- 1
+b3 <- -1
+f0_vec <- c(0.1, 0.01, 0.001, 0.0001)
+
+alpha_vec <- sapply(f0_vec, function(f0)
+logistic_alpha(N = N, b1 = b1, b2 = b2, b3 = b3, f0 = f0))
+
+result_tab <- data.frame(
+f0    = f0_vec,
+alpha = alpha_vec
+)
+
+result_tab
+
+neg_log_f0 <- -log(f0_vec)
+
+par(family = "STHeiti")
+
+plot(neg_log_f0, alpha_vec,
+xlab = "-log(f0)",
+ylab = expression(alpha),
+main = expression(paste("-log(f[0])"," 与 ",alpha," 的关系")),
+pch = 19)
+lines(neg_log_f0, alpha_vec)
+
+```
+
+随着 $f_0$ 的降低（即总体事件概率越来越小），对应的 $\alpha$
+单调下降并呈近似线性关系。将 $-\log f_0$ 与 $\alpha$
+作图可以看到明显的近似线性趋势，这与 logistic
+回归中“截距控制基线概率”的性质一致。由于 $X_1$ 与 $X_2$
+为正偏分布、且系数均为正，为保持整体均值为极小的
+$f_0$，模型必须采用较大的负截距。
+
+### 11.6 Random Walk Metropolis for Laplace
+
+Implement a random walk Metropolis sampler for generating the standard
+Laplace distribution. For the increment, simulate from a normal
+distribution. Compare the chains generated whendiﬀerent variances are
+used for the proposal distribution. Also, compute the acceptance rates
+of each chain.
+
+目标分布：标准 Laplace(0,1)，密度
+$\pi(x) = \frac12 \exp(-|x|),\quad x\in\mathbb{R}$.
+
+```{r}
+# Laplace 密度（未标准化也能用）
+d_laplace_unnorm <- function(x) {
+  0.5 * exp(-abs(x))
+}
+
+# Random Walk Metropolis（修正 for(i in 2) → for(i in 2:n)）
+rw_metropolis_laplace <- function(start, n, sigma) {
+  x <- numeric(n)
+  x[1] <- start
+  accept <- 0
+
+  for (i in 2:n) {
+    proposal <- rnorm(1, x[i-1], sigma)
+
+    alpha <- d_laplace_unnorm(proposal) / d_laplace_unnorm(x[i-1])
+
+    if (runif(1) < min(1, alpha)) {
+      x[i] <- proposal
+      accept <- accept + 1
+    } else {
+      x[i] <- x[i-1]
+    }
+  }
+  list(chain = x, acc_rate = accept/(n-1))
+}
+```
+
+```{r}
+set.seed(123)
+n_iter <- 5000
+sigma_vec <- c(0.1, 1, 5)
+
+chains <- list()
+acc_rates <- c()
+
+for (s in sigma_vec) {
+  res <- rw_metropolis_laplace(0, n_iter, s)
+  chains[[as.character(s)]] <- res$chain
+  acc_rates <- c(acc_rates, res$acc_rate)
+}
+
+acc_rates
+```
+
+```{r}
+gelman_rhat <- function(chains_mat) {
+  m <- nrow(chains_mat)
+  n <- ncol(chains_mat)
+
+  chain_means <- rowMeans(chains_mat)
+  overall_mean <- mean(chain_means)
+
+  B <- n/(m-1) * sum((chain_means - overall_mean)^2)
+  W <- mean(apply(chains_mat, 1, var))
+  var_hat <- ((n-1)/n)*W + B/n
+
+  sqrt(var_hat / W)
+}
+
+```
+
+```{r}
+set.seed(123)
+
+m <- 4
+block <- 1000
+max_blocks <- 10
+sigma <- 1
+
+starts <- c(-5, 0, 5, 10)
+chains <- vector("list", m)
+
+for (i in 1:m) chains[[i]] <- numeric(0)
+
+for (b in 1:max_blocks) {
+  for (i in 1:m) {
+    start_i <- if (length(chains[[i]])==0)
+      starts[i] else tail(chains[[i]], 1)
+
+    res <- rw_metropolis_laplace(start_i, block+1, sigma)
+    chains[[i]] <- c(chains[[i]], res$chain[-1])
+  }
+
+  # 组成矩阵
+  mat <- t(sapply(chains, identity))
+  burn <- floor(0.2*ncol(mat))
+  if (burn>1) mat <- mat[, -(1:burn), drop=FALSE]
+
+  Rhat <- gelman_rhat(mat)
+  cat("迭代", b*block, "步后, R-hat =", Rhat, "\n")
+
+  if (Rhat < 1.2) {
+    cat("==> 收敛（R-hat < 1.2）\n")
+    break
+  }
+}
+```
+
+当 $\sigma$ 较小时，接受率接近 1，但链的移动幅度极小，混合性差；当
+$\sigma$ 过大时，接受率显著下降，链大量拒绝
+proposal，导致停滞；而中等步长（例如
+$\sigma=1$）能取得平衡，提供较好的混合与合理的接受率。通过 Gelman–Rubin
+诊断（$\hat{R}$）监测并动态延长链长度，当 $\hat{R}<1.2$
+时链条已基本收敛。最终合并链后得到的经验分布与 Laplace
+理论密度高度吻合，说明 Random Walk Metropolis
+在适当调参后能够有效逼近目标分布。
+
+### 11.10
+
+11.10 设二元密度
+
+$f(x,y) \propto \binom{n}{x} y^{x+a-1}(1-y)^{n-x+b-1}, \quad x = 0,1,\dots,n,\ 0\le y\le 1$
+
+可以证明，对于给定的常数 $a,b,n$，条件分布为
+
+$X\mid Y=y \sim \text{Binomial}(n, y)$
+
+$Y\mid X=x \sim \text{Beta}(x+a, n-x+b)$
+
+使用 Gibbs 抽样生成目标联合分布 $f(x,y)$ 的 Markov 链。
+
+```{r}
+gibbs_bivariate <- function(a, b, n, n_iter, x0=0, y0=0.5) {
+  x <- integer(n_iter)
+  y <- numeric(n_iter)
+  x[1] <- x0
+  y[1] <- y0
+
+  for (t in 2:n_iter) {
+    x[t] <- rbinom(1, n, y[t-1])
+    y[t] <- rbeta(1, x[t] + a, n - x[t] + b)
+  }
+  list(x=x, y=y)
+}
+```
+
+```{r}
+set.seed(123)
+a <- 2; b <- 2; n <- 10
+
+m <- 4
+chains_y <- vector("list", m)
+starts <- c(0.1, 0.5, 0.9, 0.2)
+for (i in 1:m) chains_y[[i]] <- numeric(0)
+
+block <- 1000
+max_blocks <- 10
+
+for (k in 1:max_blocks) {
+  for (i in 1:m) {
+    y0 <- if (length(chains_y[[i]])==0) starts[i] else tail(chains_y[[i]],1)
+
+    res <- gibbs_bivariate(a,b,n,n_iter=block+1,y0=y0)
+    chains_y[[i]] <- c(chains_y[[i]], res$y[-1])
+  }
+
+  mat <- t(sapply(chains_y, identity))
+  burn <- floor(0.2*ncol(mat))
+  mat <- mat[, -(1:burn), drop=FALSE]
+
+  Rhat <- gelman_rhat(mat)
+  cat("Y 的 R-hat =", Rhat, "\n")
+  if (Rhat < 1.2) {
+    cat("==> 收敛\n")
+    break
+  }
+}
+```
+
+```{r}
+# 合并所有链的 y
+y_samples <- unlist(chains_y)
+
+hist(y_samples, breaks=40, freq=FALSE,
+     main="Gibbs sampler: marginal of Y",
+     xlab="Y")
+```
+
+多条链从不同初值出发，在较短的 burn-in
+后便呈现出稳定波动，且其边际分布形状与理论性质一致。通过 Gelman–Rubin
+诊断监控链的收敛情况，可以观察到 $\hat{R}$ 随迭代次数下降，当
+$\hat{R}<1.2$ 时可视为已接近平稳分布。最终合并链样本后得到的 $Y$
+的经验分布呈现接近 Beta 族分布的形状，与理论推断一致。

@@ -1,0 +1,188 @@
+
+```{r , include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(bootstrap)
+```
+
+## Homework 4
+
+### Exercise 1
+
+Of N= 1000 hypotheses, 950 are null and 50 are alternative. The p-value
+under any null hypothesis is uniformly distributed (use the R function
+runif), and the p-value under any alternative hypothesis follows the
+beta distribution with parameter 0.1 and 1 (use the R function rbeta).
+Obtain Bonferroni adjusted p-values and B-H adjusted p-values. Calculate
+FWER, FDR, and TPR under nominal level α= 0.1 for each of the two
+adjustment methods based on m = 10,000 simulation replicates. You should
+output the 6 numbers to a 3 × 2 table (column names: Bonferroni
+correction, B-H correction; row names: FWER, FDR, TPR). Comment the
+results.
+
+```{r , echo=FALSE}
+set.seed(20251026)
+
+one_rep <- function(N=1000, m0=950, alpha=0.1){
+  # 生成 p 值
+  p_null <- runif(m0)
+  p_alt  <- rbeta(N - m0, 0.1, 1)
+  p <- c(p_null, p_alt)
+  is_alt <- c(rep(FALSE, m0), rep(TRUE, N - m0))
+
+  # Bonferroni
+  thr_bonf <- alpha / N
+  rej_bonf <- p <= thr_bonf
+  V <- sum(rej_bonf & !is_alt)     # 假阳性个数
+  R <- sum(rej_bonf)               # 总拒绝
+  S <- sum(rej_bonf &  is_alt)     # 真阳性个数
+  FWER_bonf <- as.numeric(V > 0)
+  FDR_bonf  <- ifelse(R > 0, V/R, 0)
+  TPR_bonf  <- S/sum(is_alt)
+
+  # BH
+  p_adj_bh <- p.adjust(p, method = "BH")
+  rej_bh   <- p_adj_bh <= alpha
+  V <- sum(rej_bh & !is_alt)
+  R <- sum(rej_bh)
+  S <- sum(rej_bh &  is_alt)
+  FWER_bh <- as.numeric(V > 0)   # BH 不直接控制 FWER，这里照样计算
+  FDR_bh  <- ifelse(R > 0, V/R, 0)
+  TPR_bh  <- S/sum(is_alt)
+
+  c(FWER_Bonf=FWER_bonf, FDR_Bonf=FDR_bonf, TPR_Bonf=TPR_bonf,
+    FWER_BH=FWER_bh,     FDR_BH=FDR_bh,     TPR_BH=TPR_bh)
+}
+
+M <- 10000
+mat <- replicate(M, one_rep())
+res <- rowMeans(mat)
+
+# 输出 3x2 表
+tab <- matrix(c(res["FWER_Bonf"],res["FDR_Bonf"],res["TPR_Bonf"],
+                res["FWER_BH"],  res["FDR_BH"],  res["TPR_BH"]),
+              nrow=3, byrow=FALSE,
+              dimnames=list(c("FWER","FDR","TPR"),
+                            c("Bonferroni correction", "B-H correction")))
+round(tab, 4)
+
+```
+
+Bonferroni 极其保守，几乎把 FDR 压到很低（≈0.5%），也较好地控制了
+FWER（≈0.09 接近标称 0.1）；代价是 TPR 明显较低（≈0.40）。
+
+BH 面向 FDR 控制，达到目标水平（≈0.096 接近 0.1），因此 TPR
+更高（≈0.56），但 FWER 很高（≈0.93），这并非其控制目标。
+
+在“稀疏强信号”（50/1000 且 Beta(0.1,1) 很强）的设定下，BH
+能更好地发现真阳性；若必须控制“至少 1
+个假阳性”的风险（如药审的保守场景），Bonferroni 更合适。
+
+### 8.4
+
+Refer to the air-conditioning data set aircondit provided in the boot
+package. The 12 observations are the times in hours between failures of
+air-conditioning equipment [68, Example 1.1]:
+
+$$
+3,5,7,18,43,85,91,98,100,130,230,487 .
+$$
+
+Assume that the times between failures follow an exponential model
+$\operatorname{Exp}(\lambda)$. Obtain the MLE of the hazard rate
+$\lambda$ and use bootstrap to estimate the bias and standard error of
+the estimate.
+
+```{r}
+# 数据
+x <- c(3,5,7,18,43,85,91,98,100,130,230,487)
+
+# MLE
+lambda_hat <- 1/mean(x)
+
+# 非参数bootstrap
+set.seed(42)
+B <- 200000
+n <- length(x)
+lam_boot <- replicate(B, { 1/mean(sample(x, n, replace = TRUE)) })
+
+bias_boot <- mean(lam_boot) - lambda_hat
+se_boot   <- sd(lam_boot)
+ci_perc   <- quantile(lam_boot, c(0.025, 0.975))
+
+list(lambda_hat=lambda_hat,
+     bias_boot=bias_boot,
+     se_boot=se_boot,
+     ci_perc=ci_perc)
+
+```
+
+$\hat \lambda = 0.009252$
+
+bootstrap 偏差 ≈ 0.001334
+
+bootstrap 标准误 ≈ 0.004340
+
+95% 百分位区间 ≈ [0.00523, 0.02143]
+
+样本均值较大（被 487 这样的极端值拉高），导致 $\hat \lambda$ 较小。
+
+Bootstrap
+偏差为正，说明在该样本结构下，$\hat \lambda$的重抽样均值略大于原估计。
+
+由于样本量只有 12 且分布长尾，SE 与区间都偏宽，这是正常现象。
+
+### 8.7
+
+Refer to Exercise 8.6. Efron and Tibshirani discuss the following
+example [91, Chapter 7]. The five-dimensional scores data have a
+$5 \times 5$ covariance matrix $\Sigma$, with positive eigenvalues
+$\lambda_1>\cdots>\lambda_5$. In principal components analysis,
+
+$$
+\theta=\frac{\lambda_1}{\sum_{j=1}^5 \lambda_j}
+$$
+
+measures the proportion of variance explained by the first principal
+component. Let $\hat{\lambda}_1>\cdots>\hat{\lambda}_5$ be the
+eigenvalues of $\hat{\Sigma}$, where $\hat{\Sigma}$ is the MLE of
+$\Sigma$. Compute the sample estimate
+
+$$
+\hat{\theta}=\frac{\hat{\lambda}_1}{\sum_{j=1}^5 \hat{\lambda}_j}
+$$
+
+of $\theta$. Use bootstrap to estimate the bias and standard error of
+$\hat{\theta}$.
+
+仍使用整行重抽样。每次对重采样数据求协方差矩阵、取第一特征值与迹（总方差）比值。
+
+偏差 $= \mathbb E (\hat \theta) -\hat \theta = \text{sd} (\hat \theta)$
+
+```{r}
+data(scor)
+
+theta_hat <- {
+  ev <- eigen(cov(scor), symmetric = TRUE, only.values = TRUE)$values
+  ev[1] / sum(ev)
+}
+
+set.seed(2)
+B <- 20000
+n <- nrow(scor)
+theta_boot <- replicate(B, {
+  d <- scor[sample.int(n, n, replace = TRUE), ]
+  ev <- eigen(cov(d), symmetric = TRUE, only.values = TRUE)$values
+  ev[1] / sum(ev)
+})
+
+bias  <- mean(theta_boot) - theta_hat
+se    <- sd(theta_boot)
+ci    <- quantile(theta_boot, c(0.025, 0.975))
+
+list(theta_hat = theta_hat, bias_boot = bias, se_boot = se, ci_perc = ci)
+
+```
+
+当 5 科普遍正相关且第一主成分占比高时，$\hat \theta$ 通常偏上；bootstrap 能反映采样波动。
+
+若样本量固定，相关越强，$\hat \theta$ 的 SE 越小。

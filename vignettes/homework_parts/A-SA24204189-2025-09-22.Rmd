@@ -1,0 +1,356 @@
+
+```{r start2, include=FALSE}
+library(scales)
+knitr::opts_chunk$set(echo = TRUE)
+# 设置R的图形输出字体为系统默认的中文字体
+
+```
+
+## Homework 1
+
+### 3.4
+
+The Rayleigh density is
+
+$$
+f(x)=\frac{x}{\sigma^2} e^{-x^2 /\left(2 \sigma^2\right)}, \quad x \geq 0, \sigma>0 .
+$$
+
+Develop an algorithm to generate random samples from a Rayleigh $(\sigma)$ distribution. Generate Rayleigh $(\sigma)$ samples for several choices of $\sigma>$ 0 and check that the mode of the generated samples is close to the theoretical mode $\sigma$ (check the histogram).
+
+由于$f(x)=\frac{x}{\sigma^2}e^{-x^2/(2\sigma^2)}$，因此分布函数$$F(y)=\int_0^y\frac{x}{\sigma^2}e^{-x^2/(2\sigma^2)}dx=\int_0^ye^{-x^2/(2\sigma^2)}d\frac{x^2}{2\sigma^2}$$ 令$t=\frac{x^2}{2\sigma^2}$，则$$F(y)=\int_0^{\frac{y^2}{2\sigma^2}}e^{-t}dt=1-e^{-\frac{y^2}{2\sigma^2}}$$ 则$$F^{-1}(u)=\sqrt{-2\sigma^2ln(1-u)}$$
+
+```{r}
+RL<-function(sigma){#Rayleigh分布的产生函数
+  n<-1000
+  u<-runif(n)
+  x<-sqrt(-2*sigma^2*log(1-u))
+  return(x)
+}
+```
+
+当$\sigma=1$时，随机数直方图及概率密度函数曲线如图所示：
+
+```{r}
+sig<-1
+hist(RL(sig),prob=TRUE,xlab = "x",main = "Rayleigh(1)",ylim=c(0,0.7))
+y<-seq(0,10,0.01)
+lines(y,(y/sig^2)*exp(-(y^2)/(2*sig^2)))
+```
+
+当$\sigma=2$时，随机数直方图及概率密度函数曲线如图所示：
+
+```{r}
+sig<-2
+hist(RL(sig),prob=TRUE,xlab = "x",main = "Rayleigh(2)")
+y<-seq(0,10,0.01)
+lines(y,(y/sig^2)*exp(-(y^2)/(2*sig^2)))
+```
+
+当$\sigma=4$时，随机数直方图及概率密度函数曲线如图所示：
+
+```{r}
+sig<-4
+hist(RL(sig),prob=TRUE,xlab = "x",main = "Rayleigh(4)",ylim = c(0,0.18))
+y<-seq(0,15,0.01)
+lines(y,(y/sig^2)*exp(-(y^2)/(2*sig^2)))
+```
+
+由此可见，在给定几种$\sigma>0$的情况下，随机数直方图与概率密度函数曲线均吻合得较好。
+
+### 3.5
+
+A discrete random variable $X$ has probability mass function
+
+|  $x$   |  0  |  1  |  2  |  3  |  4  |
+|:------:|:---:|:---:|:---:|:---:|:---:|
+| $p(x)$ | 0.1 | 0.2 | 0.2 | 0.2 | 0.3 |
+
+Use the inverse transform method to generate a random sample of size 1000 from the distribution of $X$. Construct a relative frequency table and compare the empirical with the theoretical probabilities. Repeat using the R sample function.
+
+逆变换方法的原理： 1. 计算累积分布函数（CDF） 2. 生成均匀分布随机数 $U \sim U(0,1)$ 3. 找到满足 $F(x-1) < U \leq F(x)$ 的 $x$ 值
+
+```{r inverse_transform}
+# 定义概率质量函数
+x_values <- 0:4
+pmf <- c(0.1, 0.2, 0.2, 0.2, 0.3)
+
+# 计算累积分布函数
+cdf <- cumsum(pmf)
+print("累积分布函数：")
+data.frame(x = x_values, pmf = pmf, cdf = cdf)
+
+# 使用逆变换方法生成样本
+n <- 1000
+u <- runif(n)  # 生成1000个均匀分布随机数
+
+# 逆变换
+sample_inverse <- numeric(n)
+for(i in 1:n) {
+  sample_inverse[i] <- x_values[which(u[i] <= cdf)[1]]
+}
+
+# 计算相对频率
+freq_table <- table(sample_inverse) / n
+theoretical_prob <- pmf
+
+# 构建比较表
+comparison_df <- data.frame(
+  x = x_values,
+  理论概率 = theoretical_prob,
+  经验频率 = as.numeric(freq_table),
+  差异 = as.numeric(freq_table) - theoretical_prob
+)
+
+print("经验频率与理论概率比较：")
+print(comparison_df)
+
+par(family = "STHeiti")
+# 可视化比较
+barplot(rbind(theoretical_prob, as.numeric(freq_table)), 
+        beside = TRUE,
+        names.arg = x_values,
+        col = c("lightblue", "lightcoral"),
+        legend.text = c("理论概率", "经验频率"),
+        main = "理论概率 vs 经验频率",
+        xlab = "X 的取值",
+        ylab = "概率/频率")
+```
+
+### 3.7
+
+Write a function to generate a random sample of size n from the Beta(a,b) distribution by the acceptance-rejection method. Generate a random sample of size 1000 from the Beta(3,2) distribution. Graph the histogram of the sample with the theoretical Beta(3,2) density superimposed.
+
+接受-拒绝方法的步骤： 1. 找到一个容易抽样的分布 $g(x)$（提议分布） 2. 找到常数 $c$ 使得 $f(x) \leq c \cdot g(x)$ 对所有 $x$ 成立 3. 从 $g(x)$ 生成候选值，以概率 $\frac{f(x)}{c \cdot g(x)}$ 接受
+
+对于 Beta 分布，我们使用均匀分布 $U(0,1)$ 作为提议分布。
+
+```{r beta_acceptance_rejection}
+# 接受-拒绝方法生成Beta(a,b)分布
+rbeta_ar <- function(n, a, b) {
+  # Beta分布的密度函数（不包括归一化常数）
+  # f(x) ∝ x^(a-1) * (1-x)^(b-1)
+  
+  # 找到f(x)的最大值（用于确定常数c）
+  # 对于Beta(a,b)，最大值在 x = (a-1)/(a+b-2) 处（当a,b > 1时）
+  if(a > 1 && b > 1) {
+    mode_x <- (a - 1) / (a + b - 2)
+  } else {
+    mode_x <- 0.5  # 简化处理
+  }
+  
+  # 计算常数c（使用Beta分布的最大密度值）
+  c <- dbeta(mode_x, a, b)
+  
+  # 提议分布为U(0,1)，其密度为1
+  # 因此 c * g(x) = c * 1 = c
+  
+  samples <- numeric(n)
+  accepted <- 0
+  total_attempts <- 0
+  
+  while(accepted < n) {
+    # 从提议分布生成候选值
+    x <- runif(1)
+    
+    # 从U(0,1)生成用于接受/拒绝的随机数
+    u <- runif(1)
+    
+    # 计算接受概率
+    acceptance_prob <- dbeta(x, a, b) / c
+    
+    total_attempts <- total_attempts + 1
+    
+    # 接受-拒绝判断
+    if(u <= acceptance_prob) {
+      accepted <- accepted + 1
+      samples[accepted] <- x
+    }
+  }
+  
+  # 打印接受率
+  cat("接受率：", accepted / total_attempts, "\n")
+  
+  return(samples)
+}
+
+# 生成Beta(3,2)分布的样本
+n <- 1000
+beta_samples <- rbeta_ar(n, a = 3, b = 2)
+
+par(family = "STHeiti")
+# 绘制直方图并叠加理论密度
+hist(beta_samples, 
+     breaks = 30, 
+     freq = FALSE,
+     col = "lightblue",
+     border = "white",
+     main = "Beta(3,2) 分布：样本直方图 vs 理论密度",
+     xlab = "x",
+     ylab = "密度")
+
+# 叠加理论密度曲线
+x_seq <- seq(0, 1, length.out = 200)
+theoretical_density <- dbeta(x_seq, shape1 = 3, shape2 = 2)
+lines(x_seq, theoretical_density, 
+      col = "red", 
+      lwd = 2)
+
+legend("topleft", 
+       legend = c("样本直方图", "理论密度"),
+       fill = c("lightblue", NA),
+       border = c("white", NA),
+       lty = c(NA, 1),
+       lwd = c(NA, 2),
+       col = c(NA, "red"))
+```
+
+### 3.11
+
+Generate a random sample of size 1000 from a normal location mixture. The components of the mixture have $N(0,1)$ and $N(3,1)$ distributions with mixing probabilities $p_1$ and $p_2=1-p_1$. Graph the histogram of the sample with density superimposed, for $p_1=0.75$. Repeat with different values for $p_1$ and observe whether the empirical distribution of the mixture appears to be bimodal. Make a conjecture about the values of $p_1$ that produce bimodal mixtures.
+
+混合分布的概率密度函数为$$f(x)=p_1\frac{1}{\sqrt{2\pi}}e^{-\frac{x^2}{2}}+(1-p_1)\frac{1}{\sqrt{2\pi}}e^{-\frac{(x-3)^2}{2}}$$ 当$p_1=0.75$时：
+
+```{r}
+set.seed(1234)
+N<-1000
+p1<-0.75
+x1<-rnorm(N,0,1)
+x2<-rnorm(N,3,1)
+M<-matrix(0,N,2)
+for (i in 1:N) {
+  M[i,sample(x=c(1,2),size = 1,prob = c(p1,1-p1))]<-1
+}
+x0<-x1*M[,1]+x2*M[,2]#产生混合正态分布随机数
+hist(x0,prob=TRUE,ylim =c(0,0.3),main = "p1=0.75")
+y<-seq(-4,6,0.01)
+lines(y,p1/sqrt(2*pi)*exp(-y^2/2)+(1-p1)/sqrt(1*pi)*exp(-(y-3)^2/2))
+```
+
+观察图像，可以看出图像似乎是双峰混合的。
+
+改变$p_1$的取值，当$p_1=0.5$时：
+
+```{r}
+set.seed(1234)
+N<-1000
+p1<-0.5
+x1<-rnorm(N,0,1)
+x2<-rnorm(N,3,1)
+M<-matrix(0,N,2)
+for (i in 1:N) {
+  M[i,sample(x=c(1,2),size = 1,prob = c(p1,1-p1))]<-1
+}
+x0<-x1*M[,1]+x2*M[,2]#产生混合正态分布随机数
+hist(x0,prob=TRUE,ylim =c(0,0.3),main = "p1=0.5")
+y<-seq(-4,6,0.01)
+lines(y,p1/sqrt(2*pi)*exp(-y^2/2)+(1-p1)/sqrt(1*pi)*exp(-(y-3)^2/2))
+```
+
+当$p_1=0.25$时：
+
+```{r}
+set.seed(1234)
+N<-1000
+p1<-0.25
+x1<-rnorm(N,0,1)
+x2<-rnorm(N,3,1)
+M<-matrix(0,N,2)
+for (i in 1:N) {
+  M[i,sample(x=c(1,2),size = 1,prob = c(p1,1-p1))]<-1
+}
+x0<-x1*M[,1]+x2*M[,2]#产生混合正态分布随机数
+hist(x0,prob=TRUE,ylim =c(0,0.5),main = "p1=0.25")
+y<-seq(-4,6,0.01)
+lines(y,p1/sqrt(2*pi)*exp(-y^2/2)+(1-p1)/sqrt(1*pi)*exp(-(y-3)^2/2))
+```
+
+因此可以推测，当$p_1=0.5$时，图像会出现双峰的情况。
+
+### 3.12
+
+Simulate a continuous Exponential-Gamma mixture. Suppose that the rate parameter $\Lambda$ has $\operatorname{Gamma}(r, \beta)$ distribution and $Y$ has $\operatorname{Exp}(\Lambda)$ distribution. That is, $(Y \mid \Lambda=\lambda) \sim f_Y(y \mid \lambda)=\lambda e^{-\lambda y}$. Generate 1000 random observations from this mixture with $r=4$ and $\beta=2$.
+
+1.  从 $\text{Gamma}(4, 2)$ 生成 $\lambda$
+2.  给定 $\lambda$，从 $\text{Exp}(\lambda)$ 生成 $Y$
+
+```{r exp_gamma_mixture}
+# 设置参数
+n <- 1000
+r <- 4
+beta <- 2
+
+# 第一步：从Gamma(r, beta)生成率参数λ
+# 注意：R中rgamma使用shape和rate参数
+lambda <- rgamma(n, shape = r, rate = beta)
+
+# 第二步：给定λ，从Exp(λ)生成Y
+# rexp使用rate参数（即λ）
+y_mixture <- rexp(n, rate = lambda)
+
+# 查看样本统计量
+cat("样本均值：", mean(y_mixture), "\n")
+cat("样本方差：", var(y_mixture), "\n")
+cat("样本中位数：", median(y_mixture), "\n")
+
+par(family = "STHeiti")
+# 绘制直方图
+hist(y_mixture, 
+     breaks = 50,
+     freq = FALSE,
+     col = "lightblue",
+     border = "white",
+     main = "指数-伽马混合分布样本",
+     xlab = "Y",
+     ylab = "密度")
+
+# 添加平滑密度曲线
+lines(density(y_mixture), col = "red", lwd = 2)
+```
+
+#### 理论分析
+
+对于这个混合分布，边际分布 $Y$ 的密度可以通过积分得到：
+
+$f_Y(y) = \int_0^\infty f_Y(y|\lambda) f_\Lambda(\lambda) d\lambda$
+
+理论性质： - $E[Y] = E[E[Y|\Lambda]] = E[1/\Lambda] = \beta/(r-1) = 2/3 \approx 0.667$ （当 $r > 1$） - 该混合分布实际上是 **Lomax分布**（Pareto Type II）
+
+```{r theoretical_comparison}
+# 计算理论均值（当r>1时）
+theoretical_mean <- beta / (r - 1)
+cat("理论均值：", theoretical_mean, "\n")
+cat("样本均值：", mean(y_mixture), "\n")
+cat("差异：", abs(mean(y_mixture) - theoretical_mean), "\n")
+```
+
+#### 可视化分析
+
+```{r visualization}
+# 绘制更详细的分析图
+par(mfrow = c(2, 2))
+
+par(family = "STHeiti")
+# 1. Y的直方图
+hist(y_mixture, breaks = 50, freq = FALSE, col = "lightblue",
+     main = "Y的分布", xlab = "Y", ylab = "密度")
+lines(density(y_mixture), col = "red", lwd = 2)
+
+# 2. λ的直方图
+hist(lambda, breaks = 30, freq = FALSE, col = "lightgreen",
+     main = "率参数Λ的分布 (Gamma(4,2))", xlab = "λ", ylab = "密度")
+curve(dgamma(x, shape = r, rate = beta), add = TRUE, col = "blue", lwd = 2)
+
+
+# 3. Y的QQ图
+qqnorm(y_mixture, main = "Y的正态Q-Q图")
+qqline(y_mixture, col = "red")
+
+# 4. Y的累积分布
+plot(ecdf(y_mixture), main = "Y的经验累积分布函数",
+     xlab = "Y", ylab = "累积概率")
+
+par(mfrow = c(1, 1))
+```
+
+从直方图可以看出，混合分布呈现右偏分布，这是由于指数分布的性质以及率参数的变异性共同作用的结果。样本均值接近理论值，验证了模拟的正确性。

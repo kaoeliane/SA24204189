@@ -1,0 +1,101 @@
+
+```{r}
+library(Rcpp)
+library(microbenchmark)
+```
+
+## Homework 10
+
+### 11.8
+
+Rao presented an example on genetic linkage of 197 animals in four
+categories. The group sizes are (125, 18,20,34). Assume that the
+probabilities of the corresponding multinomial distribution are
+
+$$\left( \cfrac{1}{2}+\cfrac{\theta}{4},\cfrac{1-\theta}{4}, \cfrac{1-\theta}{4},\cfrac{\theta}{4}\right)$$
+
+Estimate the posterior distribution of $\theta$ given the observed
+sample, using one of the methods in this chapter.
+
+```{r}
+## 观测计数
+n1 <- 125; n2 <- 18; n3 <- 20; n4 <- 34
+
+## 后验 log 密度（只差常数）------------------------------------
+logpost_theta <- function(theta) {
+  # theta 在 (0,1) 以外时密度为 0（log = -Inf）
+  ifelse(theta <= 0 | theta >= 1, -Inf, {
+    p1 <- 0.5 + theta / 4
+    p2 <- (1 - theta) / 4
+    p3 <- p2
+    p4 <- theta / 4
+    n1 * log(p1) + n2 * log(p2) + n3 * log(p3) + n4 * log(p4)
+  })
+}
+
+## 随机游走 Metropolis 抽样函数（R 版）-----------------------
+rw_theta_R <- function(n, theta0 = 0.5, sigma = 0.05) {
+  out <- numeric(n)
+  out[1] <- theta0
+  cur  <- theta0
+  lp_cur <- logpost_theta(cur)
+
+  for (i in 2:n) {
+    prop <- rnorm(1, mean = cur, sd = sigma)  # 正态步长
+    lp_prop <- logpost_theta(prop)
+
+    # 接受概率
+    log_alpha <- lp_prop - lp_cur
+    if (log(runif(1)) < log_alpha) {
+      cur    <- prop
+      lp_cur <- lp_prop
+    }
+    out[i] <- cur
+  }
+  out
+}
+```
+
+Compare the corresponding generated random numbers with those by the R
+function you wrote before using the function “qqplot”.
+
+```{r}
+set.seed(123)
+n_sim  <- 10000
+theta0 <- 0.5
+sigma  <- 0.05
+
+# R 版样本
+theta_R   <- rw_theta_R(n_sim, theta0, sigma)
+
+# C++ 版样本
+theta_cpp <- SA24204189::rw_theta_cpp(n_sim, theta0, sigma)
+
+## qq 图比较两种实现的样本分布 -----------------------------
+qqplot(theta_R, theta_cpp,
+       xlab = "R sampler", ylab = "Rcpp sampler",
+       main = "QQ-plot of posterior draws of theta")
+abline(0, 1, col = "red", lwd = 2)
+
+```
+
+Compare the computation time of the two functions with the function
+“microbenchmark”.
+
+```{r}
+bench <- microbenchmark(
+  R   = rw_theta_R(n_sim, theta0, sigma),
+  Rcpp = SA24204189::rw_theta_cpp(n_sim, theta0, sigma),
+  times = 50L
+)
+bench
+boxplot(bench, main = "R vs Rcpp runtime")
+```
+
+采用随机游走 Metropolis–Hastings 算法，在 R 中与 Rcpp
+中分别实现了抽样函数。使用 `qqplot()`
+比较两种实现生成的后验样本，可以看到散点基本沿 $y=x$
+直线分布，说明两种实现产生的样本边际分布几乎一致。
+
+在 $n=10^4$ 或更大样本量下，Rcpp 版本的中位运行时间明显小于纯 R
+版本，更适合在需要大量后验抽样的情形使用。

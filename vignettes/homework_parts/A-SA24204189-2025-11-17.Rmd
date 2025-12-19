@@ -1,0 +1,226 @@
+
+## Homework 8
+
+```{r start9, include=FALSE}
+library(scales)
+library(boot)
+knitr::opts_chunk$set(echo = TRUE)
+# 设置R的图形输出字体为系统默认的中文字体
+par(family = "STHeiti")
+
+```
+
+
+### 区间删失的指数分布 MLE（EM vs Newton–Raphson）
+
+设$X_1,\dots,X_n \stackrel{iid}{\sim}\text{Exp}(\lambda)$, 只知道 $X_i$
+落在区间 $(u_i,v_i)$，得到非信息区间删失数据。
+
+1.  写出区间删失数据的似然并用数值方法（Newton–Raphson）求 $\lambda$ 的
+    MLE。推出 EM 算法的更新公式，编程求 MLE。
+
+2.  对给定数据比较两种算法的收敛速度。 $(u_i,v_i)$ 依次为 (11,12),
+    (8,9), (27,28), (13,14), (14,17), (0,1), (23,24), (10,11), (24,25),
+    (2,3)。
+
+```{r}
+## ---------- (1) 准备数据 ----------
+u <- c(11, 8, 27, 13, 14, 0, 23, 10, 24, 2)
+v <- c(12, 9, 28, 14, 17, 1, 24, 11, 25, 3)
+n <- length(u)
+
+## ---------- (2) 区间删失指数分布的 log-likelihood ----------
+# L(λ) = ∏ P(u_i < X_i < v_i) = ∏(exp(-λ u_i) - exp(-λ v_i))
+loglik_exp_int <- function(lambda, u, v) {
+  term <- exp(-lambda * u) - exp(-lambda * v)
+  sum(log(term))
+}
+
+## score 和 Hessian（用于 Newton–Raphson）
+score_exp_int <- function(lambda, u, v) {
+  a   <- exp(-lambda * u) - exp(-lambda * v)
+  ap  <- -u * exp(-lambda * u) + v * exp(-lambda * v)
+  sum(ap / a)
+}
+
+hess_exp_int <- function(lambda, u, v) {
+  a   <- exp(-lambda * u) - exp(-lambda * v)
+  ap  <- -u * exp(-lambda * u) + v * exp(-lambda * v)
+  app <-  u^2 * exp(-lambda * u) - v^2 * exp(-lambda * v)
+  sum(app / a - (ap / a)^2)
+}
+
+## ---------- (3) Newton–Raphson 求 MLE ----------
+nr_exp_int <- function(lambda0, u, v, tol = 1e-8, maxit = 100) {
+  lam   <- lambda0
+  path  <- lam
+  for (k in 1:maxit) {
+    s  <- score_exp_int(lam, u, v)   # 一阶导数
+    h  <- hess_exp_int(lam, u, v)    # 二阶导数
+    lam_new <- lam - s / h           # N–R 更新
+    path <- c(path, lam_new)
+    if (abs(lam_new - lam) < tol) break
+    lam <- lam_new
+  }
+  list(lambda = lam, iter = length(path) - 1, path = path)
+}
+
+nr_res <- nr_exp_int(lambda0 = 0.1, u, v)
+nr_res$lambda    # N–R 收敛的极大似然估计
+nr_res$iter      # 迭代次数
+
+## ---------- (4) EM 算法 ----------
+# E-step 需要 E[X | u < X < v, λ]，对截断 Exp(λ) 的期望：
+# E[X | a<X<b] = 1/λ + (a e^{-λa} - b e^{-λb}) / (e^{-λa} - e^{-λb})
+E_trunc_exp <- function(lambda, u, v) {
+  1 / lambda + (u * exp(-lambda * u) - v * exp(-lambda * v)) /
+    (exp(-lambda * u) - exp(-lambda * v))
+}
+
+em_exp_int <- function(lambda0, u, v, tol = 1e-8, maxit = 100) {
+  lam  <- lambda0
+  path <- lam
+  n    <- length(u)
+  for (k in 1:maxit) {
+    Ex  <- E_trunc_exp(lam, u, v)     # E-step 计算 E[X_i | interval, λ^(k)]
+    lam_new <- n / sum(Ex)           # M-step：最大化 Q 得到 λ^(k+1)
+    path <- c(path, lam_new)
+    if (abs(lam_new - lam) < tol) break
+    lam <- lam_new
+  }
+  list(lambda = lam, iter = length(path) - 1, path = path)
+}
+
+em_res <- em_exp_int(lambda0 = 0.1, u, v)
+em_res$lambda   # EM 收敛的极大似然估计
+em_res$iter     # 迭代次数
+
+## ---------- (5) 两种算法的路径 ----------
+data.frame(
+  step = 0:max(nr_res$iter, em_res$iter),
+  lambda_NR = c(nr_res$path,
+                rep(NA, max(0, em_res$iter - nr_res$iter))),
+  lambda_EM = c(em_res$path,
+                rep(NA, max(0, nr_res$iter - em_res$iter)))
+)
+
+```
+
+-   利用区间删失的似然
+
+    $L(\lambda)=\prod_{i=1}^n\{\exp(-\lambda u_i)-\exp(-\lambda v_i)\}$
+    通过 Newton–Raphson 方法得到
+    $\hat\lambda_{\text{MLE}}\approx 0.0725$。
+
+-   EM 算法的更新公式为
+    $\lambda^{(k+1)}=\frac{n}{\sum_i E(X_i\mid u_i<X_i<v_i,\lambda^{(k)})}$,
+    迭代后同样收敛到 $\hat\lambda\approx 0.0725$，说明 EM 的极限即为
+    MLE。
+
+-   对给定样本，Newton–Raphson 迭代 6 步收敛，EM 约 4
+    步收敛；二者都线性收敛，但 N–R
+    每步需要一、二阶导数，单步计算量略大，而 EM 每步计算较简单。
+
+### 11.4 几何生存模型下 ψ(p) 与已达年龄无关
+
+在 Example 11.3 的 Bayesian prediction 框架下，采用 Geometric(p)
+生存模型，证明导出参数 $\psi(p)=\dfrac{p}{1-p}$ 不依赖个体目前已达年龄。
+
+几何生存模型中，若 $T$ 表示“存活期数”，
+
+$P(T=k)=p^k(1-p),\quad k=0,1,2,\dots$ 则 $T$ 具有离散的“无记忆性”：
+$P(T>a+k\,|\,T\ge a)=P(T>k)$ 因此剩余寿命 $R=T-a$ 在条件 $T\ge a$
+下的分布仍为 Geometric(p)， 故 $E(R\,|\,T\ge a)=E(T)=\frac{p}{1-p}$,
+与已达年龄 aaa 无关，所以 $\psi(p)=p/(1-p)$ 在该模型下不依赖 age。
+
+下面用模拟配合说明不同已达年龄时的条件期望都接近同一个值。
+
+```{r}
+## ---------- (1) 几何分布生成函数 ----------
+# P(T = k) = p^k (1 - p), k = 0,1,2,...
+rgeom_surv <- function(n, p) {
+  out <- integer(n)
+  for (i in 1:n) {
+    k <- 0L
+    # 每期以概率p存活，(1-p)失败
+    while (runif(1) < p) k <- k + 1L
+    out[i] <- k
+  }
+  out
+}
+
+## ---------- (2) 不同已达年龄 a 时的条件期望 ----------
+set.seed(123)
+p  <- 0.8
+T  <- rgeom_surv(2e5, p)    # 模拟总寿命T
+
+for (a in c(0, 3, 5, 10)) {
+  R <- T[T >= a] - a        # 只看已经活到a的人，其剩余寿命
+  cat("a =", a,
+      "  条件样本均值 E[R | T>=a] ≈", mean(R),
+      "  理论值 p/(1-p) =", p/(1-p), "\n")
+}
+
+## ---------- (3) μ = p/(1-p) 的后验密度 ----------
+# 注意：μ 的后验密度表达式里并没有出现“年龄”这一参数
+f.mu <- function(x) {
+  # 这里直接抄书上示例代码（432,5 来自例 11.3 的贝塔后验）
+  exp(-lbeta(432, 5) + 431 * log(x) - 431 * log(1 + x) - 6 * log(1 + x))
+}
+
+curve(f.mu, from = 0, to = 400,
+      xlab = "expected future lifetime μ = p/(1-p)", ylab = "posterior density")
+
+```
+
+-   几何生存模型具有无记忆性，导致“未来期望寿命
+    $E(T-a\mid T\ge a)=p/(1-p)$与已达年龄 $a$ 无关。
+
+-   上面的 R 模拟中，可以看到不同 $a$
+    取值，条件样本均值都接近同一个理论值 $p/(1-p)$。
+
+-   在 Example 11.3 的贝叶斯框架下，导出参数
+    $\mu=\psi(p)=p/(1-p)$的后验密度
+    $f_\mu(\mu)$的解析式中也没有出现age，这从贝叶斯角度再次说明
+    $\psi(p)$ 与已达年龄无关。
+
+### 14.1 用 simplex 算法解线性规划
+
+Use the simplex algorithm to solve the following problem:
+
+Minimize $4x + 2y + 9z$ subject to $$\begin{cases}
+2x + y + z \le 2,\\
+x - y + 3z \le 3,\\
+x \ge 0,\, y \ge 0,\, z \ge 0.
+\end{cases}$$
+
+```{r}
+# 约束写成 A1 %*% x <= b1
+A1 <- rbind(
+  c(2,  1, 1),   # 2x + y + z <= 2
+  c(1, -1, 3)    # x - y + 3z <= 3
+)
+b1 <- c(2, 3)
+
+# simplex 默认是 maximize a^T x
+# 本题是 minimize 4x + 2y + 9z，相当于 maximize -(4x + 2y + 9z)
+a <- c(-4, -2, -9)
+
+res <- simplex(a = a, A1 = A1, b1 = b1, maxi = TRUE)
+
+res$soln   # 最优解 (x*, y*, z*)
+res$value  # 最大化目标值 a^T x* = -(最小值)
+
+cat("最优解 (x, y, z) = ", res$soln, "\n")
+cat("原问题目标函数最小值 = ", -res$value, "\n")
+```
+
+-   最优解：$(x^*, y^*, z^*) = (0, 0, 0)$
+
+    对应目标函数最小值：$4x^* + 2y^* + 9z^* = 0$。
+
+-   由于目标函数 $4x+2y+9z$ 系数全为正，而约束允许
+    $(0,0,0)$这个点，且此点满足所有不等式，因此原点就是可行域中目标函数的全局最小点。
+
+-   simplex 算法按书上形式实现后，也自动找到该顶点并给出最小值
+    0，与解析判断一致。

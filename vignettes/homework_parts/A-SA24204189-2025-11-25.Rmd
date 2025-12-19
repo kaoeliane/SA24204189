@@ -1,0 +1,123 @@
+
+## Homework 9
+
+```{r start10, include=FALSE}
+library(scales)
+knitr::opts_chunk$set(echo = TRUE)
+# 设置R的图形输出字体为系统默认的中文字体
+par(family = "STHeiti")
+
+```
+
+### Exercise 6
+
+用 Map() + vapply() 实现一个并行版 lapply()
+
+```{r}
+parallel_lapply <- function(FUN, ..., FUN.VALUE) {
+  inputs <- list(...)
+  n <- length(inputs[[1]])   # 假设所有输入长度一致
+
+  # 使用 Map() 平行迭代 inputs 的各个位置
+  results <- Map(function(i) {
+    args <- lapply(inputs, `[[`, i)
+    do.call(FUN, args)
+  }, seq_len(n))
+
+  # 用 vapply 强制统一输出格式
+  vapply(results, identity, FUN.VALUE = FUN.VALUE)
+}
+
+## --------- 测试 ----------
+x <- 1:5
+y <- 6:10
+
+parallel_lapply(function(a, b) a + b,
+                x, y,
+                FUN.VALUE = numeric(1))
+```
+
+-   使用 `Map()` 对多个输入进行“按位并行迭代”
+
+-   使用 `vapply()` 保证输出类型一致且高效
+
+-   支持向量或矩阵输出（通过 `FUN.VALUE` 控制）
+
+### Exercise 4
+
+制作一个更快的 chisq.test()（仅计算统计量）
+
+```{r}
+## fast chi-square test: 输入为两个 numeric 向量 x、y, 仅返回 Pearson χ² 统计量
+chisq_test_fast <- function(x, y) {
+  # 总计
+  row_sum <- c(sum(x), sum(y))
+  col_sum <- x + y
+  total   <- row_sum[1] + row_sum[2]
+
+  # 期望值 E_ij = (row_sum_i * col_sum_j) / total
+  E1 <- row_sum[1] * col_sum / total
+  E2 <- row_sum[2] * col_sum / total
+
+  # χ² = Σ (O - E)^2 / E
+  sum((x - E1)^2 / E1 + (y - E2)^2 / E2)
+}
+
+## 测试
+x <- c(10, 20, 30)
+y <- c(15, 25, 40)
+
+chisq_test_fast(x, y)
+
+## 比较原版（统计量一致）
+chisq.test(rbind(x, y))$statistic
+```
+
+用数学公式直接实现了 $\chi ^2$ 统计量，省略 p 值、期望表等计算。
+
+### Exercise 5
+
+写一个更快的 table()（仅对两个整数向量）
+
+```{r}
+table_fast <- function(x, y) {
+  # 假设 x,y 是正整数
+  nx <- max(x)
+  ny <- max(y)
+  tab <- matrix(0L, nrow = nx, ncol = ny)
+
+  for (i in seq_along(x)) {
+    tab[x[i], y[i]] <- tab[x[i], y[i]] + 1L
+  }
+  tab
+}
+
+## 测试
+x <- sample(1:3, 10000, TRUE)
+y <- sample(1:4, 10000, TRUE)
+
+tab1 <- table_fast(x, y)
+tab2 <- table(x, y)
+
+all.equal(tab1, unclass(tab2))   # 结构一致
+```
+
+加速$\chi ^2$:
+
+```{r}
+chisq_fast_from_table <- function(tab) {
+  row_sum <- rowSums(tab)
+  col_sum <- colSums(tab)
+  total   <- sum(tab)
+
+  E <- outer(row_sum, col_sum) / total
+  sum((tab - E)^2 / E)
+}
+
+# 应用
+tab <- table_fast(x, y)
+chisq_fast_from_table(tab)
+```
+
+table_fast() 通过简单循环构建矩阵，避免原版 `table()`
+的复杂检查，因此更快。

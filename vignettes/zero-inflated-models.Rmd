@@ -1,0 +1,549 @@
+---
+title: "Zero-Inflated Count Models: ZIP and ZINB"
+output:
+  rmarkdown::html_vignette:
+    mathjax: default
+vignette: >
+  %\VignetteIndexEntry{Zero-Inflated Count Models: ZIP and ZINB}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+library(SA24204189)
+library(ggplot2)
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  fig.align = "center",
+  out.width = "100%",
+  fig.width = 7,
+  fig.height = 5,
+  dpi = 150,
+  warning = FALSE,
+  message = FALSE
+)
+```
+
+## Introduction
+
+### What are Zero-Inflated Models?
+
+Zero-inflated models are specialized statistical methods designed to handle **excess zeros** in count data. They are particularly useful when your data contains more zeros than would be expected under standard count distributions like Poisson or Negative Binomial.
+
+**Common applications include:**
+
+- **Ecology**: Counting species in habitats (many sites may have zero observations)
+- **Healthcare**: Number of doctor visits (many patients have zero visits)
+- **Manufacturing**: Defect counts (many products have zero defects)
+- **Insurance**: Claim frequencies (many policyholders file zero claims)
+
+### The Zero-Inflation Problem
+
+Consider counting the number of fish species in different lakes. Some lakes might have:
+
+1. **Sampling zeros**: No fish observed due to sampling variability (but fish exist)
+2. **Structural zeros**: Lakes that genuinely cannot support fish (e.g., highly polluted lakes)
+
+Standard count models cannot distinguish between these two types of zeros. **Zero-inflated models** solve this by explicitly modeling both sources of zeros.
+
+---
+
+## Theoretical Background
+
+### The ZIP Model
+
+The **Zero-Inflated Poisson (ZIP)** model assumes that the count variable $Y$ follows a mixture distribution:
+
+$$
+P(Y = y) = \begin{cases}
+\pi + (1-\pi) e^{-\lambda}, & y = 0 \\
+(1-\pi) \frac{\lambda^y e^{-\lambda}}{y!}, & y > 0
+\end{cases}
+$$
+
+where:
+
+- $\pi$ = probability of being in the "always-zero" state (structural zero)
+- $\lambda$ = Poisson mean parameter for the count process
+- $1-\pi$ = probability of being in the "count process" state
+
+**Interpretation:**
+
+- With probability $\pi$, the observation comes from the structural zero component
+- With probability $1-\pi$, the observation follows a Poisson($\lambda$) distribution
+
+**Mean and Variance:**
+
+$$
+\begin{aligned}
+E(Y) &= (1-\pi)\lambda \\
+\text{Var}(Y) &= (1-\pi)\lambda(1 + \pi\lambda)
+\end{aligned}
+$$
+
+Note that $\text{Var}(Y) > E(Y)$ when $\pi > 0$, indicating overdispersion relative to Poisson.
+
+### The ZINB Model
+
+The **Zero-Inflated Negative Binomial (ZINB)** model extends ZIP to handle additional overdispersion:
+
+$$
+P(Y = y) = \begin{cases}
+\pi + (1-\pi) \left(\frac{\theta}{\theta+\mu}\right)^\theta, & y = 0 \\
+(1-\pi) \frac{\Gamma(y+\theta)}{\Gamma(\theta)\Gamma(y+1)} 
+  \left(\frac{\theta}{\theta+\mu}\right)^\theta
+  \left(\frac{\mu}{\theta+\mu}\right)^y, & y > 0
+\end{cases}
+$$
+
+where:
+
+- $\pi$ = structural zero probability
+- $\mu$ = mean of the negative binomial component
+- $\theta$ = dispersion parameter (larger $\theta$ = less overdispersion)
+
+**Mean and Variance:**
+
+$$
+\begin{aligned}
+E(Y) &= (1-\pi)\mu \\
+\text{Var}(Y) &= (1-\pi)\mu\left(1 + \pi\mu + \frac{\mu}{\theta}\right)
+\end{aligned}
+$$
+
+**When to use ZIP vs. ZINB:**
+
+- **Use ZIP** when data shows zero-inflation but variance ≈ mean (after accounting for zeros)
+- **Use ZINB** when data shows both zero-inflation and overdispersion (variance >> mean)
+
+---
+
+## Getting Started
+
+### Installation
+
+```{r eval=FALSE}
+# Install development version
+devtools::install_github("kaoeliane/SA24204189")
+```
+
+### Loading the Package
+
+```{r eval=FALSE}
+library(SA24204189)  # Replace with your actual package name
+library(ggplot2)      # For visualization
+```
+
+---
+
+## Data Simulation
+
+### Simulating ZIP Data
+
+Let's generate zero-inflated Poisson data using the built-in C++ function:
+
+```{r}
+# Set parameters
+n <- 500
+pi_true <- 0.30    # 30% structural zeros
+lambda_true <- 2.5  # Poisson mean for count component
+
+# Generate data
+set.seed(123)
+dat_zip <- SA24204189::sim_cross_count_cpp(
+  n = n,
+  scenario = "ZIP",
+  pi_true = pi_true,
+  lambda_true = lambda_true
+)
+
+# Examine the data
+head(dat_zip)
+```
+
+Let's look at the data characteristics:
+
+```{r}
+# Summary statistics
+cat("Sample size:", nrow(dat_zip), "\n")
+cat("Number of zeros:", sum(dat_zip$n_count == 0), "\n")
+cat("Proportion of zeros:", mean(dat_zip$n_count == 0), "\n")
+cat("Mean count:", mean(dat_zip$n_count), "\n")
+cat("Variance:", var(dat_zip$n_count), "\n")
+cat("Var/Mean ratio:", var(dat_zip$n_count) / mean(dat_zip$n_count), "\n")
+```
+
+**Expected proportion of zeros:**
+
+Theoretical: $\pi + (1-\pi)e^{-\lambda} = 0.30 + 0.70 \times e^{-2.5} =$ `r round(0.30 + 0.70 * exp(-2.5), 3)`
+
+### Visualizing the Data
+
+```{r fig.width=7, fig.height=4}
+# Create frequency table
+freq_table <- as.data.frame(table(dat_zip$n_count))
+names(freq_table) <- c("Count", "Frequency")
+freq_table$Count <- as.numeric(as.character(freq_table$Count))
+freq_table$Proportion <- freq_table$Frequency / sum(freq_table$Frequency)
+
+# Plot
+ggplot(freq_table, aes(x = Count, y = Proportion)) +
+  geom_col(fill = "steelblue", alpha = 0.7) +
+  scale_x_continuous(breaks = 0:max(freq_table$Count)) +
+  labs(title = "Distribution of ZIP Data",
+       subtitle = sprintf("n = %d, π = %.2f, λ = %.2f", n, pi_true, lambda_true),
+       x = "Count", y = "Proportion") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"),
+        plot.subtitle = element_text(hjust = 0.5))
+```
+
+Notice the **excess of zeros** at count = 0 compared to what a standard Poisson would predict.
+
+### Simulating ZINB Data
+
+Now let's generate data with both zero-inflation and overdispersion:
+
+```{r}
+# ZINB parameters
+pi_true_nb <- 0.25
+mu_true <- 3.0
+theta_true <- 1.5  # Lower theta = more overdispersion
+
+# Generate ZINB data
+set.seed(456)
+dat_zinb <- sim_cross_count_cpp(
+  n = n,
+  scenario = "ZINB",
+  pi_true = pi_true_nb,
+  lambda_true = mu_true,    # This is mu in ZINB
+  dispersion = theta_true
+)
+
+# Compare characteristics
+cat("ZINB Data Summary:\n")
+cat("Proportion of zeros:", mean(dat_zinb$n_count == 0), "\n")
+cat("Mean:", mean(dat_zinb$n_count), "\n")
+cat("Variance:", var(dat_zinb$n_count), "\n")
+cat("Overdispersion ratio:", var(dat_zinb$n_count) / mean(dat_zinb$n_count), "\n")
+```
+
+---
+
+## Model Fitting
+
+### Fitting a ZIP Model
+
+```{r}
+# Fit ZIP model
+fit_zip <- EM_zip(dat_zip, y_col = "n_count", verbose = FALSE)
+
+# Display results
+print(fit_zip)
+```
+
+**Interpreting the results:**
+
+- **pi (structural zero prob)**: Estimated probability that an observation is a structural zero
+- **lambda (Poisson mean)**: Estimated mean of the count process
+- **SE (Standard Error)**: Uncertainty in parameter estimates
+- **Converged**: Whether the EM algorithm converged successfully
+- **Iterations**: Number of EM iterations required
+
+### Assessing Parameter Recovery
+
+```{r}
+# Compare estimates to true values
+cat("\n=== Parameter Recovery (ZIP) ===\n")
+cat(sprintf("π:      True = %.3f, Est = %.3f (SE = %.3f)\n", 
+            pi_true, fit_zip$estimates$pi, fit_zip$estimates$se_pi))
+cat(sprintf("lambda: True = %.3f, Est = %.3f (SE = %.3f)\n",
+            lambda_true, fit_zip$estimates$lambda, fit_zip$estimates$se_lambda))
+```
+
+### Visualizing Model Fit
+
+```{r fig.width=7, fig.height=5}
+# Use the built-in plot method
+plot(fit_zip)
+```
+
+The plot shows:
+
+- **Blue bars**: Observed frequencies in the data
+- **Red line with points**: Fitted frequencies from the ZIP model
+
+A good fit shows close alignment between observed and fitted frequencies.
+
+### Convergence Diagnostics
+
+```{r fig.width=7, fig.height=4}
+# Plot log-likelihood trajectory
+ll_history <- data.frame(
+  Iteration = 1:length(fit_zip$obj_hist),
+  LogLikelihood = fit_zip$obj_hist
+)
+
+ggplot(ll_history, aes(x = Iteration, y = LogLikelihood)) +
+  geom_line(color = "darkblue", size = 1) +
+  geom_point(color = "darkblue", size = 2) +
+  labs(title = "EM Algorithm Convergence",
+       subtitle = "Log-Likelihood Over Iterations",
+       x = "Iteration", y = "Log-Likelihood") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"),
+        plot.subtitle = element_text(hjust = 0.5))
+```
+
+---
+
+## Fitting a ZINB Model
+
+### Basic ZINB Fit
+
+```{r}
+# Fit ZINB model
+fit_zinb <- EM_zinb(dat_zinb, y_col = "n_count", verbose = FALSE)
+
+# Display results
+print(fit_zinb)
+```
+
+**Additional output for ZINB:**
+
+- **mu (NB mean)**: Mean of the negative binomial component
+- **theta (dispersion)**: Dispersion parameter (larger = less overdispersion)
+- **Var(Y)**: The implied variance $\mu + \mu^2/\theta$
+
+### Parameter Recovery
+
+```{r}
+cat("\n=== Parameter Recovery (ZINB) ===\n")
+cat(sprintf("π:     True = %.3f, Est = %.3f (SE = %.3f)\n",
+            pi_true_nb, fit_zinb$estimates$pi, fit_zinb$estimates$se_pi))
+cat(sprintf("mu:    True = %.3f, Est = %.3f (SE = %.3f)\n",
+            mu_true, fit_zinb$estimates$mu, fit_zinb$estimates$se_mu))
+cat(sprintf("theta: True = %.3f, Est = %.3f (SE = %.3f)\n",
+            theta_true, fit_zinb$estimates$theta, fit_zinb$estimates$se_theta))
+```
+
+### Visualizing ZINB Fit
+
+```{r fig.width=7, fig.height=5}
+plot(fit_zinb)
+```
+
+---
+
+## Model Comparison: ZIP vs. ZINB
+
+### When to Use Each Model
+
+Let's fit both models to overdispersed data and compare:
+
+```{r}
+# Fit both models to ZINB data
+fit_zip_wrong <- EM_zip(dat_zinb, y_col = "n_count")
+fit_zinb_correct <- EM_zinb(dat_zinb, y_col = "n_count")
+
+# Compare log-likelihoods
+ll_zip <- tail(fit_zip_wrong$obj_hist, 1)
+ll_zinb <- tail(fit_zinb_correct$obj_hist, 1)
+
+cat("\n=== Model Comparison ===\n")
+cat(sprintf("Log-likelihood (ZIP):  %.2f\n", ll_zip))
+cat(sprintf("Log-likelihood (ZINB): %.2f\n", ll_zinb))
+cat(sprintf("Difference:            %.2f\n", ll_zinb - ll_zip))
+```
+
+The ZINB model has a higher log-likelihood, indicating better fit for this overdispersed data.
+
+### Visual Comparison
+
+```{r fig.width=10, fig.height=4}
+# Get plot data
+p1 <- plot(fit_zip_wrong)$plot + 
+  ggtitle("ZIP Model (Inadequate)") +
+  theme(plot.title = element_text(color = "red"))
+
+p2 <- plot(fit_zinb_correct)$plot +
+  ggtitle("ZINB Model (Appropriate)") +
+  theme(plot.title = element_text(color = "darkgreen"))
+
+# Side-by-side comparison
+gridExtra::grid.arrange(p1, p2, ncol = 2)
+```
+
+**Key observation:** The ZIP model (left) underestimates the frequencies of larger counts, while the ZINB model (right) fits the entire distribution well.
+
+### Diagnostic: Checking Overdispersion
+
+```{r}
+# Function to assess overdispersion
+check_overdispersion <- function(fit, model_name) {
+  Y <- fit$raw_data
+  obs_mean <- mean(Y)
+  obs_var <- var(Y)
+  
+  if (fit$model == "ZIP") {
+    pi <- fit$estimates$pi
+    lambda <- fit$estimates$lambda
+    pred_mean <- (1 - pi) * lambda
+    pred_var <- (1 - pi) * lambda * (1 + pi * lambda)
+  } else {
+    pi <- fit$estimates$pi
+    mu <- fit$estimates$mu
+    theta <- fit$estimates$theta
+    pred_mean <- (1 - pi) * mu
+    pred_var <- (1 - pi) * mu * (1 + pi * mu + mu / theta)
+  }
+  
+  cat(sprintf("\n=== %s ===\n", model_name))
+  cat(sprintf("Observed: Mean = %.3f, Var = %.3f, Var/Mean = %.3f\n",
+              obs_mean, obs_var, obs_var / obs_mean))
+  cat(sprintf("Predicted: Mean = %.3f, Var = %.3f, Var/Mean = %.3f\n",
+              pred_mean, pred_var, pred_var / pred_mean))
+}
+
+check_overdispersion(fit_zip_wrong, "ZIP Model")
+check_overdispersion(fit_zinb_correct, "ZINB Model")
+```
+
+---
+
+## Advanced Topics
+
+### Handling Convergence Issues
+
+Sometimes the EM algorithm may not converge. Here are some strategies:
+
+```{r eval=FALSE}
+# Increase maximum iterations
+fit <- EM_zip(dat, maxit = 500)
+
+# Monitor convergence with verbose output
+fit <- EM_zip(dat, verbose = TRUE)
+
+# Adjust convergence tolerance
+fit <- EM_zip(dat, tol = 1e-5)  # Less strict
+```
+
+### Extracting Posterior Probabilities
+
+The `gamma_final` component contains posterior probabilities that each zero is structural:
+
+```{r}
+# Extract posterior probabilities for zero observations
+zeros_idx <- which(dat_zip$n_count == 0)
+posterior_probs <- fit_zip$gamma_final[zeros_idx]
+
+cat("Posterior probability of structural zeros:\n")
+cat("  Mean:", mean(posterior_probs), "\n")
+cat("  Range: [", min(posterior_probs), ",", max(posterior_probs), "]\n")
+
+# Classify zeros
+threshold <- 0.5
+likely_structural <- sum(posterior_probs > threshold)
+likely_sampling <- sum(posterior_probs <= threshold)
+
+cat(sprintf("\nZero classification (threshold = %.2f):\n", threshold))
+cat("  Likely structural:", likely_structural, "\n")
+cat("  Likely sampling:", likely_sampling, "\n")
+```
+
+### Model Selection Guidelines
+
+Use this decision tree to choose between models:
+
+```
+                  Start
+                    |
+                    v
+            Excess zeros? ──No──> Standard Poisson/NB
+                    |
+                   Yes
+                    |
+                    v
+            Overdispersion? ──No──> ZIP
+                    |
+                   Yes
+                    |
+                    v
+                  ZINB
+```
+
+**Formal tests:**
+
+- **Excess zeros**: Compare observed vs. expected zeros under Poisson/NB
+- **Overdispersion**: Test if variance > mean (or use likelihood ratio test)
+
+---
+
+
+## References
+
+### Key Papers
+
+1. **Lambert, D.** (1992). Zero-inflated Poisson regression, with an application to defects in manufacturing. *Technometrics*, 34(1), 1-14.
+
+2. **Ridout, M., Hinde, J., & Demétrio, C. G.** (2001). A score test for testing a zero-inflated Poisson regression model against zero-inflated negative binomial alternatives. *Biometrics*, 57(1), 219-223.
+
+3. **Dempster, A. P., Laird, N. M., & Rubin, D. B.** (1977). Maximum likelihood from incomplete data via the EM algorithm. *Journal of the Royal Statistical Society: Series B*, 39(1), 1-22.
+
+### Further Reading
+
+- **Zeileis, A., Kleiber, C., & Jackman, S.** (2008). Regression models for count data in R. *Journal of Statistical Software*, 27(8), 1-25.
+
+- **Cameron, A. C., & Trivedi, P. K.** (2013). *Regression Analysis of Count Data* (2nd ed.). Cambridge University Press.
+
+---
+
+## Session Information
+
+```{r}
+sessionInfo()
+```
+
+---
+
+## Appendix: Function Quick Reference
+
+### Data Simulation
+
+```{r eval=FALSE}
+sim_cross_count_cpp(n, scenario, pi_true, lambda_true, dispersion, seed)
+```
+
+**Parameters:**
+
+- `n`: Sample size
+- `scenario`: "ZIP" or "ZINB"
+- `pi_true`: Structural zero probability (0 to 1)
+- `lambda_true`: Mean parameter
+- `dispersion`: Dispersion parameter for ZINB
+- `seed`: Random seed for reproducibility
+
+### Model Fitting
+
+```{r eval=FALSE}
+# ZIP model
+EM_zip(dat, y_col = "n_count", tol = 1e-6, maxit = 200, verbose = FALSE)
+
+# ZINB model
+EM_zinb(dat, y_col = "n_count", tol = 1e-6, maxit = 200, verbose = FALSE)
+```
+
+### Model Inspection
+
+```{r eval=FALSE}
+print(fit)            # Display parameter estimates
+plot(fit)             # Visualize observed vs. fitted
+fit$estimates         # Access parameter estimates
+fit$converged         # Check convergence
+fit$gamma_final       # Posterior probabilities
+```
+
+---
+
+**End of Vignette**

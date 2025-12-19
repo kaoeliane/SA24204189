@@ -1,0 +1,42 @@
+Package: SA24204189
+Type: Package
+Title: Final functions for 'Statistical Computing' course
+Version: 1.0
+Date: 2025-12-15
+Author: Yilin Gao
+Maintainer: Yilin Gao <kaoeliane@mail.ustc.edu.cn>
+Description: Several R and Rcpp function are included in this package for illustration. 
+License: GPL (>= 2)
+Imports: Rcpp, microbenchmark, ggplot2
+Suggests:
+    boot,
+    bootstrap,
+    broom,
+    clubSandwich,
+    cowplot,
+    DAAG,
+    dplyr,
+    geepack,
+    GGally,
+    ggcorrplot,
+    gridExtra,
+    knitr,
+    MASS,
+    mice,
+    multcomp,
+    nlme,
+    purrr,
+    rbenchmark,
+    rms,
+    rmarkdown,
+    scales,
+    stats,
+    tidyr,
+    tidyverse
+VignetteBuilder:
+    knitr
+LinkingTo: Rcpp
+RoxygenNote: 7.3.3
+Encoding: UTF-8
+URL:https://github.com/kaoeliane/SA24204189
+BugReports:https://github.com/kaoeliane/SA24204189/issues
